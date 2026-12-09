@@ -643,7 +643,6 @@ class WaterTAPCostingBlockData(FlowsheetCostingBlockData):
             period=period,
         )
 
-
         self._validate_watertap_costing_config()
 
         self.add_component(
