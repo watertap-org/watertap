@@ -96,9 +96,10 @@ class WaterTAPCostingBlockData(FlowsheetCostingBlockData):
                 base_currency_year = int(
                     str(self._cs_def["base_currency"]).split("_")[-1]
                 )
-                # Assign the base currency to the internal variable
-                self._base_currency_year = base_currency_year
+                # Check if base currency year is valid
                 self._check_base_currency_year(base_currency_year)
+                # Assign the base currency year to the internal variable
+                self._base_currency_year = base_currency_year
                 if isinstance(self._cs_def["base_currency"], int):
                     # Allow users to pass only the year for the base currency via yaml
                     self.base_currency = getattr(
@@ -108,13 +109,14 @@ class WaterTAPCostingBlockData(FlowsheetCostingBlockData):
                     self.base_currency = getattr(
                         pyo.units, self._cs_def["base_currency"]
                     )
-
+                # Assign the base currency to the internal variable
                 self._base_currency = self.base_currency
                 _log.info(
                     f"Setting base_currency from case study yaml: {self.base_currency}"
                 )
 
             if "base_period" in self._cs_def:
+                # Check if base period is valid
                 self._check_base_period(self._cs_def["base_period"])
                 self.base_period = getattr(pyo.units, self._cs_def["base_period"])
                 # str representation of year is "a"
@@ -244,16 +246,20 @@ class WaterTAPCostingBlockData(FlowsheetCostingBlockData):
         }.get(name, f"{name}")
         doc_string = f"{metric_label} based on flow {flow_rate.name}"
 
+        c_units = self.base_currency
+        t_units = self.base_period
+
         self.add_component(
             name,
             pyo.Expression(
-                expr=self.total_annualized_cost / denominator,
+                expr=pyo.units.convert(
+                    self.total_annualized_cost, to_units=c_units / t_units
+                )
+                / denominator,
                 doc=doc_string,
             ),
         )
 
-        c_units = self.base_currency
-        t_units = self.base_period
         levelized_units = c_units / flow_basis_units
         direct_capex_lcows = pyo.Expression(
             pyo.Any,
@@ -315,18 +321,22 @@ class WaterTAPCostingBlockData(FlowsheetCostingBlockData):
                 )
                 capital_cost = pyo.units.convert(u.capital_cost, to_units=c_units)
                 # capital costs w/ recovery factor
-                direct_capex_numerator += (
-                    self.capital_recovery_factor * direct_capital_cost
+                direct_capex_numerator += pyo.units.convert(
+                    self.capital_recovery_factor * direct_capital_cost,
+                    to_units=c_units / t_units,
                 )
-                capex_numerator = self.capital_recovery_factor * (
-                    self.total_investment_factor * capital_cost
+                capex_numerator = pyo.units.convert(
+                    self.capital_recovery_factor
+                    * (self.total_investment_factor * capital_cost),
+                    to_units=c_units / t_units,
                 )
                 indirect_capex_numerator += capex_numerator - direct_capex_numerator
 
                 # maintenance_labor_chemical_operating_cost,
                 # part of total_fixed_operating_cost
-                fixed_opex_numerator += (
-                    self.maintenance_labor_chemical_factor * capital_cost
+                fixed_opex_numerator += pyo.units.convert(
+                    self.maintenance_labor_chemical_factor * capital_cost,
+                    to_units=c_units / t_units,
                 )
             if hasattr(u, "fixed_operating_cost"):
                 fixed_opex_numerator += pyo.units.convert(
@@ -811,7 +821,10 @@ class WaterTAPCostingBlockData(FlowsheetCostingBlockData):
         )
 
         self.maintenance_labor_chemical_operating_cost = pyo.Expression(
-            expr=self.maintenance_labor_chemical_factor * self.aggregate_capital_cost,
+            expr=pyo.units.convert(
+                self.maintenance_labor_chemical_factor * self.aggregate_capital_cost,
+                to_units=self.base_currency / self.base_period,
+            ),
             doc="Maintenance-labor-chemical operating cost",
         )
 
@@ -836,16 +849,22 @@ class WaterTAPCostingBlockData(FlowsheetCostingBlockData):
 
         self.total_operating_cost_constraint = pyo.Constraint(
             expr=self.total_operating_cost
-            == (self.total_fixed_operating_cost + self.total_variable_operating_cost),
+            == pyo.units.convert(
+                self.total_fixed_operating_cost + self.total_variable_operating_cost,
+                to_units=self.base_currency / self.base_period,
+            ),
             doc="Total operating cost of process per operating period",
         )
 
         self.total_annualized_cost = pyo.Expression(
             expr=(
                 self.total_capital_cost * self.capital_recovery_factor
-                + self.total_operating_cost
+                + pyo.units.convert(
+                    self.total_operating_cost,
+                    to_units=self.base_currency / pyo.units.year,
+                )
             ),
-            doc="Total annualized cost of operation",
+            doc="Total annualized cost of operation [cost/year]",
         )
 
     def build_global_params(self):
@@ -1064,8 +1083,12 @@ class WaterTAPCostingData(WaterTAPCostingBlockData):
             doc="Total investment factor [investment cost/equipment cost]",
             units=pyo.units.dimensionless,
         )
+        # 0.03 is an annual fraction; convert it to the selected base period
         self.maintenance_labor_chemical_factor = pyo.Var(
-            initialize=0.03,
+            initialize=0.03
+            * pyo.value(
+                pyo.units.convert(pyo.units.year**-1, to_units=self.base_period**-1)
+            ),
             doc="Maintenance-labor-chemical factor [fraction of equipment cost/base period]",
             units=self.base_period**-1,
         )
@@ -1084,6 +1107,10 @@ class WaterTAPCostingDetailedData(WaterTAPCostingBlockData):
         """
         super().build_global_params()
 
+        annual_to_base_period = pyo.value(
+            pyo.units.convert(pyo.units.year**-1, to_units=self.base_period**-1)
+        )
+
         # Costing factors
         self.land_cost_percent_FCI = pyo.Var(
             units=pyo.units.dimensionless,
@@ -1098,7 +1125,7 @@ class WaterTAPCostingDetailedData(WaterTAPCostingBlockData):
         self.salaries_percent_FCI = pyo.Var(
             units=1 / self.base_period,
             doc="Salaries as % FCI",
-            initialize=0.001 * (0.03 / 0.0149),
+            initialize=0.001 * (0.03 / 0.0149) * annual_to_base_period,
         )
         self.benefit_percent_of_salary = pyo.Var(
             units=pyo.units.dimensionless,
@@ -1108,17 +1135,17 @@ class WaterTAPCostingDetailedData(WaterTAPCostingBlockData):
         self.maintenance_costs_percent_FCI = pyo.Var(
             units=1 / self.base_period,
             doc="Maintenance and contingency costs as % FCI",
-            initialize=0.008 * (0.03 / 0.0149),
+            initialize=0.008 * (0.03 / 0.0149) * annual_to_base_period,
         )
         self.laboratory_fees_percent_FCI = pyo.Var(
             units=1 / self.base_period,
             doc="Laboratory fees as % FCI",
-            initialize=0.003 * (0.03 / 0.0149),
+            initialize=0.003 * (0.03 / 0.0149) * annual_to_base_period,
         )
         self.insurance_and_taxes_percent_FCI = pyo.Var(
             units=1 / self.base_period,
             doc="Insurance and taxes as % FCI",
-            initialize=0.002 * (0.03 / 0.0149),
+            initialize=0.002 * (0.03 / 0.0149) * annual_to_base_period,
         )
 
         self.total_investment_factor = pyo.Expression(
@@ -1127,11 +1154,14 @@ class WaterTAPCostingDetailedData(WaterTAPCostingBlockData):
         )
 
         self.maintenance_labor_chemical_factor = pyo.Expression(
-            expr=self.salaries_percent_FCI
-            + self.benefit_percent_of_salary * self.salaries_percent_FCI
-            + self.maintenance_costs_percent_FCI
-            + self.laboratory_fees_percent_FCI
-            + self.insurance_and_taxes_percent_FCI,
+            expr=pyo.units.convert(
+                self.salaries_percent_FCI
+                + self.benefit_percent_of_salary * self.salaries_percent_FCI
+                + self.maintenance_costs_percent_FCI
+                + self.laboratory_fees_percent_FCI
+                + self.insurance_and_taxes_percent_FCI,
+                to_units=1 / self.base_period,
+            ),
             doc="Maintenance-labor-chemical factor [fraction of equipment cost/base period]",
         )
 
