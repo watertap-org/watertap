@@ -10,7 +10,7 @@
 # "https://github.com/watertap-org/watertap/"
 #################################################################################
 """
-Initial property package for seawater system
+Initial property package for an H2O-NaCl system
 """
 
 # Import Pyomo libraries
@@ -48,7 +48,7 @@ from watertap.property_models.bt_initialization_mixin import (
 @declare_process_block_class("NaClFTPwParameterBlock")
 class NaClFTPwParameterData(NaClParameterData):
     """References
-    Parameter block for a seawater property package. Two components: 'H2O' and 'TDS', and one phase: 'Liq'.
+    Parameter block for a seawater property package. Two components: 'H2O' and 'NaCl', and one phase: 'Liq'.
 
     This package was developed from the following references:
     - K.G.Nayar, M.H.Sharqawy, L.D.Banchik, and J.H.Lienhard V, "Thermophysical properties of seawater: A review and
@@ -128,7 +128,7 @@ class _NaClFTPwStateBlock(BlockTriangularizationInitializationMixin, StateBlock)
 
 @declare_process_block_class("NaClFTPwStateBlock", block_class=_NaClFTPwStateBlock)
 class NaClFTPwStateBlockData(NaClStateBlockData):
-    """A seawater property package."""
+    """An H2O-NaCl property package."""
 
     def build(self):
         """Callable method for Block construction."""

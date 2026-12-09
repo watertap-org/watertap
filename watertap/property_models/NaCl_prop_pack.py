@@ -226,7 +226,7 @@ class NaClParameterData(PhysicalParameterBlock):
             "enth_mass_phase": {"method": "_enth_mass_phase"},
         }
         cls._trim_state_variables(property_dict)
-        import pdb
+ 
 
         obj.add_properties(property_dict)
 
