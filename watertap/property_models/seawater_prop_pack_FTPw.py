@@ -48,7 +48,8 @@ from watertap.property_models.bt_initialization_mixin import (
 @declare_process_block_class("SeawaterFTPwParameterBlock")
 class SeawaterFTPwParameterData(SeawaterParameterData):
     """References
-    Parameter block for a seawater property package. Two components: 'H2O' and 'TDS', and one phase: 'Liq'.
+    Parameter block for a seawater property package using mass flow, temperature,
+    pressure, and mass fraction state variables. Two components: 'H2O' and 'TDS', and one phase: 'Liq'.
 
     This package was developed from the following references:
     - K.G.Nayar, M.H.Sharqawy, L.D.Banchik, and J.H.Lienhard V, "Thermophysical properties of seawater: A review and
@@ -136,7 +137,8 @@ class _SeawaterFTPwStateBlock(
     "SeawaterFTPwStateBlock", block_class=_SeawaterFTPwStateBlock
 )
 class SeawaterFTPwStateBlockData(SeawaterStateBlockData):
-    """A seawater property package."""
+    """A seawater property package using mass flow, temperature,
+    pressure, and mass fraction state variables."""
 
     def build(self):
         """Callable method for Block construction."""
