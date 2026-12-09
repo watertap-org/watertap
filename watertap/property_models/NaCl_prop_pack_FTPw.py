@@ -48,17 +48,9 @@ from watertap.property_models.bt_initialization_mixin import (
 @declare_process_block_class("NaClFTPwParameterBlock")
 class NaClFTPwParameterData(NaClParameterData):
     """References
-    Parameter block for a seawater property package. Two components: 'H2O' and 'NaCl', and one phase: 'Liq'.
-
-    This package was developed from the following references:
-    - K.G.Nayar, M.H.Sharqawy, L.D.Banchik, and J.H.Lienhard V, "Thermophysical properties of seawater: A review and
-    new correlations that include pressure dependence,"Desalination, Vol.390, pp.1 - 24, 2016.
-    doi: 10.1016/j.desal.2016.02.024(preprint)
-    - Mostafa H.Sharqawy, John H.Lienhard V, and Syed M.Zubair, "Thermophysical properties of seawater: A review of
-    existing correlations and data,"Desalination and Water Treatment, Vol.16, pp.354 - 380, April 2010.
-    (2017 corrections provided at http://web.mit.edu/seawater)
-    Diffusivity for NaCl is being used temporarily based on
-    Bartholomew & Mauter (2019) https://doi.org/10.1016/j.memsci.2018.11.067
+    Parameter block for a NaCl property package using mass flow, temperature,
+    pressure, and mass fraction as state variables. Two components: 'H2O' and
+    'NaCl', and one phase: 'Liq'.
     """
 
     CONFIG = NaClParameterData.CONFIG()
@@ -128,7 +120,10 @@ class _NaClFTPwStateBlock(BlockTriangularizationInitializationMixin, StateBlock)
 
 @declare_process_block_class("NaClFTPwStateBlock", block_class=_NaClFTPwStateBlock)
 class NaClFTPwStateBlockData(NaClStateBlockData):
-    """An H2O-NaCl property package."""
+    """
+    State block for an H2O-NaCl property package using mass flow, temperature,
+    pressure, and mass fraction state variables.
+    """
 
     def build(self):
         """Callable method for Block construction."""

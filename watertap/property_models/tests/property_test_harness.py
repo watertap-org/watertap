@@ -80,11 +80,7 @@ def _legacy_testing_translator(blk, default_solution, check_property_constructed
             continue
         if v_name not in expected_results:
             expected_results[v_name] = {}
-        # TODO revise behavior for near-zero but not exactly zero values
-        if val == 0:
-            expected_results[v_name][ind] = (val, None, 1e-8)
-        else:
-            expected_results[v_name][ind] = (val, 1e-3, None)
+        expected_results[v_name][ind] = (val, 1e-3, 1e-8)
 
     assert_solution_equivalent(blk, expected_results)
 
