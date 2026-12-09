@@ -292,7 +292,6 @@ class PropertyTestHarness:
 
     @staticmethod
     def check_constraint_status(blk, tol=1e-8):
-        # TODO replace with assert_no_numerical_issues()
         c_violated_lst = []
 
         # implementation modified from Pyomo 5.7.3, pyomo.utils.infeasible.log_infeasible_constraints
