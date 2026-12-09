@@ -224,6 +224,7 @@ class WaterTAPCostingBlockData(FlowsheetCostingBlockData):
             flow_basis_units (optional) - denominator units (e.g., m**3, kg, kWh);
                                       when omitted, inferred from flow_rate units unless flow_basis is provided
         """
+        self._validate_watertap_costing_config()
 
         flow_basis, flow_basis_units = self._resolve_flow_basis_and_flow_basis_units(
             flow_rate=flow_rate,
