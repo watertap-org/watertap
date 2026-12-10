@@ -10,6 +10,7 @@
 # "https://github.com/watertap-org/watertap/"
 #################################################################################
 
+import os
 import pytest
 
 from pyomo.util.check_units import assert_units_consistent
@@ -224,6 +225,78 @@ def test_breakdowns():
         sum(m.fs.costing.specific_electrical_carbon_intensity_component.values())
     )
     assert pytest.approx(seci) == summed_seci
+
+
+@pytest.mark.component
+def test_plot_LCOW_and_SEC_breakdowns():
+
+    m, _ = lsrro.main()
+
+    here = os.path.dirname(__file__)
+
+    for rel in [False, True]:
+
+        _, _ = m.fs.costing.plot_SEC_breakdown(relative=rel, close_fig=True)
+        assert not os.path.isfile(f"{here}/test_sec_breakdown.png")
+
+        _, _ = m.fs.costing.plot_SEC_breakdown(
+            relative=rel, save_as=f"{here}/test_sec_breakdown", close_fig=True
+        )
+        assert os.path.isfile(f"{here}/test_sec_breakdown.png")
+        os.remove(f"{here}/test_sec_breakdown.png")
+
+        for aggregate_units in [True, False]:
+            for separate_flows in [True, False]:
+
+                _, _ = m.fs.costing.plot_LCOW_breakdown(
+                    relative=rel,
+                    aggregate_units=aggregate_units,
+                    separate_flows=separate_flows,
+                    close_fig=True,
+                )
+                assert not os.path.isfile(f"{here}/test_breakdown.png")
+
+                _, _ = m.fs.costing.plot_LCOW_breakdown(
+                    relative=rel,
+                    aggregate_units=aggregate_units,
+                    separate_flows=separate_flows,
+                    save_as=f"{here}/test_breakdown",
+                    close_fig=True,
+                )
+                assert os.path.isfile(f"{here}/test_breakdown.png")
+                os.remove(f"{here}/test_breakdown.png")
+
+
+@pytest.mark.component
+def test_breakdowns_with_no_unit():
+    m = lsrro.build()
+
+    m.fs.BoosterPumps[:].control_volume.work[0.0].value = 42e6
+    m.fs.EnergyRecoveryDevices[:].control_volume.work[0.0].value = -42e6
+    m.fs.electricity_flow_with_no_unit = pyo.Var(units=pyo.units.kW, initialize=1234)
+
+    m.fs.costing.cost_flow(m.fs.electricity_flow_with_no_unit, "electricity")
+
+    m.fs.costing.add_flow_component_breakdown(
+        "electricity",
+        "electricity",
+        m.fs.product.properties[0].flow_vol,
+        period=pyo.units.year,
+    )
+    assert hasattr(m.fs.costing, "electricity_component")
+    assert (
+        "fs.electricity_flow_with_no_unit"
+        in m.fs.costing.electricity_component.index_set()
+    )
+
+    m.fs.costing.add_flow_component_breakdown(
+        "electricity",
+        "biff",
+        m.fs.product.properties[0].flow_vol,
+        period=pyo.units.millisecond,
+    )
+    assert hasattr(m.fs.costing, "biff_component")
+    assert "fs.electricity_flow_with_no_unit" in m.fs.costing.biff_component.index_set()
 
 
 @pytest.mark.component

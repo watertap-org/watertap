@@ -563,6 +563,64 @@ an expression ``m.fs.costing.bazchem_flow_component`` indexed to every unit that
 
     The ``add_flow_component_breakdown`` method will try to find the unit associated with each registered flow automatically. If it can't, the logger will print a warning and the index for the unidentified flow will be the name of the flow expression.
 
+Plotting Breakdowns
+++++++++++++++++++++
+
+The flow breakdown methods are used in two additional methods to create stacked bar plots of the various contributions to the system LCOW or SEC.
+Both return the matplotlib ``(fig, ax)`` objects so the user can make additional changes to the plots, if desired.
+Each method checks that the sum of the plotted contributions matches the corresponding expression to within ``tol`` and will raise an error otherwise.
+By default, CAPEX, OPEX, and flows (if included) contributions get different hatchs in the plots.
+
+``plot_LCOW_breakdown``
+    Plots the breakdown of an LCOW expression (created with ``add_LCOW`` or ``add_levelized_cost``) into CAPEX and OPEX contributions. Optional arguments are:
+
+    - ``lcow_name``: name of the LCOW expression to plot (default ``"LCOW"``)
+    - ``fs_name``: name of the flowsheet, stripped from the unit labels (default ``"fs"``)
+    - ``aggregate_units``: if ``True``, contributions are grouped by unit model class instead of by individual units (default ``False``)
+    - ``separate_flows``: if ``True``, registered flow costs (e.g., electricity, chemicals) are plotted separately from the rest of the variable OPEX (default ``False``)
+    - ``relative``: plot contributions as a fraction of total LCOW (default ``False``) :sup:`1`
+    - ``colormap``: matplotlib colormap ``str`` (default is a combination of ``tab20b`` and ``tab20c``)
+    - ``save_as``: filename to save the figure to, uses ".png" extension (default ``None``)
+    - ``close_fig``: close the figure after creating it (default ``False``) :sup:`2`
+    - ``tol``: tolerance for the check against the LCOW expression (default ``1e-5``)
+    - ``plot_tol``: minimum absolute contribution to include in the plot (default ``0``)
+    - ``component_labels``: dictionary mapping unit names to custom plot labels (default ``{}``)
+
+.. note::
+    :sup:`1` If ``relative`` is ``True`` and there are negative LCOW contributions (e.g., from an ERD), it is reverted to ``False``.
+    
+    :sup:`2` Closing the figure is useful when generating multiple plots in a loop to avoid displaying all of them and holding up the execution.
+
+``plot_SEC_breakdown``
+    Plots the breakdown of a specific energy consumption expression (created with ``add_specific_energy_consumption``) by the unit or flow that consumes or produces the energy. It takes the same ``fs_name``, ``relative``, ``colormap``, ``save_as``, ``close_fig``, ``tol``, and ``component_labels`` arguments, plus:
+
+    - ``sec_name``: name of the specific energy consumption expression to plot (default ``"specific_energy_consumption"``)
+    - ``plot_tol``: minimum absolute contribution to include in the plot (default ``1e-4``)
+
+The following is an example for how to use these two methods with any WaterTAP costing block.
+
+.. code-block:: python
+
+    m.fs.costing.add_LCOW(m.fs.product.properties[0].flow_vol)
+    m.fs.costing.add_specific_energy_consumption(m.fs.product.properties[0].flow_vol)
+
+    fig, ax = m.fs.costing.plot_LCOW_breakdown()
+    fig, ax = m.fs.costing.plot_SEC_breakdown()
+
+For the :ref:`seawater RO desalination flowsheet<seawater_RO_flowsheet>`, these calls produce the following figures.
+
+.. figure:: ../../_static/costing/lcow_breakdown.png
+    :width: 800
+    :align: center
+
+    Example output of ``plot_LCOW_breakdown`` with default arguments. Hatched regions are OPEX and unhatched regions are CAPEX.
+
+.. figure:: ../../_static/costing/sec_breakdown.png
+    :width: 800
+    :align: center
+
+    Example output of ``plot_SEC_breakdown`` with default arguments.
+
 Default Costing Methods
 -----------------------
 
