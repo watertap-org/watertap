@@ -370,7 +370,7 @@ def plot_LCOW_breakdown(
     log,
     lcow_name="LCOW",
     fs_name="fs",
-    by="component",
+    aggregate_units=False,
     separate_flows=False,
     relative=False,
     colormap=None,
@@ -392,7 +392,7 @@ def plot_LCOW_breakdown(
         log: logger object for logging messages
         lcow_name: name of the LCOW Expression to plot (default: "LCOW")
         fs_name: name of the flowsheet (default: "fs")
-        by: breakdown by individual "component" unit or "aggregate" unit class (default: "component")
+        aggregate_units: whether to aggregate by unit class instead of showing individual units (default: False)
         separate_flows: whether to separate material/energy flows from OPEX portion (default: False)
         relative: whether to plot as fraction of total LCOW (default: False)
         colormap: colormap to use for the plot (default: None; a custom colormap of tab20b + tab20c is created)
@@ -429,8 +429,7 @@ def plot_LCOW_breakdown(
         msg += " block before calling plot_LCOW_breakdown."
         raise RuntimeError(msg)
 
-    if by not in ("component", "aggregate"):
-        raise ValueError("'by' argument must be either 'component' or 'aggregate'.")
+    by = "aggregate" if aggregate_units else "component"
 
     lcow_actual = pyo.value(blk.find_component(lcow_name))
 
