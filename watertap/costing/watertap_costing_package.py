@@ -197,9 +197,9 @@ class WaterTAPCostingBlockData(FlowsheetCostingBlockData):
 
     @staticmethod
     def _check_base_currency_year(base_currency_year):
-        if not 1990 <= base_currency_year <= 2023:
+        if getattr(pyo.units, f"USD_{base_currency_year}", None) is None:
             raise ConfigurationError(
-                f"Base currency year must be between 1990 and 2023, but got {base_currency_year}"
+                f"Base currency year {base_currency_year} is not supported by the CPI index"
             )
 
     @staticmethod

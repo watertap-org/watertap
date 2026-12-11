@@ -537,7 +537,7 @@ def test_watertap_costing_config_zo():
     assert m.fs.costing.base_currency == pyunits.USD_2018
     assert m.fs.costing.base_period == pyunits.year
 
-    # # Check that the base_currency_year from the config is used and base_period default in watertap_costing is applied
+    # Check that the base_currency_year from the config is used and base_period default in watertap_costing is applied
     m = ConcreteModel()
     m.fs = FlowsheetBlock(dynamic=False)
     m.fs.costing = ZeroOrderCosting(
@@ -626,7 +626,7 @@ def test_watertap_costing_config_zo():
     # Check invalid base_currency_year and base_period configurations
     with pytest.raises(
         ConfigurationError,
-        match="Base currency year must be between 1990 and 2023, but got 1492",
+        match="Base currency year 1492 is not supported by the CPI index",
     ):
         m = ConcreteModel()
         m.fs = FlowsheetBlock(dynamic=False)
@@ -682,7 +682,7 @@ def test_watertap_costing_config_zo():
     # Raises error due to invalid base currency year in the yaml first
     with pytest.raises(
         ConfigurationError,
-        match=re.escape("Base currency year must be between 1990 and 2023, but got 42"),
+        match=re.escape("Base currency year 42 is not supported by the CPI index"),
     ):
         m = ConcreteModel()
         m.fs = FlowsheetBlock(dynamic=False)
@@ -699,9 +699,7 @@ def test_watertap_costing_config_zo():
 
     with pytest.raises(
         ConfigurationError,
-        match=re.escape(
-            "Base currency year must be between 1990 and 2023, but got 4200"
-        ),
+        match=re.escape("Base currency year 4200 is not supported by the CPI index"),
     ):
         m = ConcreteModel()
         m.fs = FlowsheetBlock(dynamic=False)

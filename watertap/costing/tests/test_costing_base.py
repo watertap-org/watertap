@@ -41,7 +41,7 @@ def test_watertap_costing_config():
     # Test invalid base currency year
     with pytest.raises(
         ConfigurationError,
-        match="Base currency year must be between 1990 and 2023, but got 1901",
+        match="Base currency year 1901 is not supported by the CPI index",
     ):
         m = pyo.ConcreteModel()
         m.fs = idc.FlowsheetBlock(dynamic=False)
