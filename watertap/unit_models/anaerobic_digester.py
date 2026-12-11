@@ -312,13 +312,13 @@ def _methanogen_reaction_keys(reaction_package):
         keys.extend(
             sorted(
                 {
-                    r
-                    for (r, ph, c) in st
-                    if ph == "Liq"
-                    and c == target
-                    and coeff_ok(value(st[(r, ph, c)]))
-                    and (r, "Liq", "S_ch4") in st
-                    and value(st[(r, "Liq", "S_ch4")]) > 0
+                    rxn
+                    for (rxn, phase, comp) in st
+                    if phase == "Liq"
+                    and comp == target
+                    and coeff_ok(value(st[(rxn, phase, comp)]))
+                    and (rxn, "Liq", "S_ch4") in st
+                    and value(st[(rxn, "Liq", "S_ch4")]) > 0
                 }
             )
         )
@@ -1420,7 +1420,14 @@ seed, two-stage solve with methanogen pH inhibition relaxed first).}""",
                 f"(X_ac, X_h2 < 1e-6 kg/m3); expect no methane production."
             )
 
-    def _initialize_healthy_root_adm1(self, outlvl, solver, optarg):
+    def _initialize_healthy_root_adm1(
+        self,
+        outlvl,
+        solver,
+        optarg,
+        liquid_state_args=None,
+        vapor_state_args=None,
+    ):
         """
         Healthy-root routine for the standard ADM1 package. Seeds the full
         liquid outlet, then solves in two stages: methanogen pH inhibition is
@@ -1448,6 +1455,31 @@ seed, two-stage solve with methanogen pH inhibition relaxed first).}""",
                     f"{self.name} degrees of freedom were not 0 at the beginning "
                     f"of initialization. DoF = {degrees_of_freedom(self)}"
                 )
+
+            # Apply user-supplied state args as initial guesses (outlet liquid
+            # and vapor only; the inlet is fixed). Applied before the healthy-root
+            # seed so the seed wins for the components it covers.
+            props_out = self.liquid_phase.properties_out[0]
+            for sblk, state_args in (
+                (props_out, liquid_state_args),
+                (self.vapor_phase[0], vapor_state_args),
+            ):
+                if not state_args:
+                    continue
+                state_vars = sblk.define_state_vars()
+                for name, val in state_args.items():
+                    if name not in state_vars:
+                        raise InitializationError(
+                            f"{sblk.name}: '{name}' in state_args is not a state "
+                            f"variable. Valid names: {list(state_vars)}"
+                        )
+                    var = state_vars[name]
+                    if var.is_indexed():
+                        for idx, v in val.items():
+                            if not var[idx].fixed:
+                                var[idx].set_value(v)
+                    elif not var.fixed:
+                        var.set_value(val)
 
             # Seed the healthy root (biomass + near-neutral pH)
             props_out = self.liquid_phase.properties_out[0]
