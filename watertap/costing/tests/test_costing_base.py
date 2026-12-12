@@ -28,7 +28,6 @@ def test_watertap_costing_config():
     m = pyo.ConcreteModel()
     m.fs = idc.FlowsheetBlock(dynamic=False)
     m.fs.costing = WaterTAPCosting()
-    assert m.fs.costing._base_currency_period_defined is True
 
     m.fs.costing.cost_process()
 
@@ -71,7 +70,6 @@ def test_watertap_costing_config():
     m = pyo.ConcreteModel()
     m.fs = idc.FlowsheetBlock(dynamic=False)
     m.fs.costing = WaterTAPCosting(base_currency_year=2000, base_period="year")
-    assert m.fs.costing._base_currency_period_defined is True
 
     m.fs.costing._validate_watertap_costing_config()
     assert m.fs.costing.base_currency == pyo.units.USD_2000
@@ -107,44 +105,22 @@ def test_watertap_costing_config():
         m.fs.costing.maintenance_labor_chemical_factor
     ) == pyo.units.get_units(pyo.units.month**-1)
 
-    # Test that units are reverted correctly to configuration values when changing base currency and period after build
-    m = pyo.ConcreteModel()
-    m.fs = idc.FlowsheetBlock(dynamic=False)
-    m.fs.costing = WaterTAPCosting(base_currency_year=2009, base_period="month")
-    m.fs.costing.cost_process()
+    # Test that Configuration Error is raised when changing base currency after build
+    with pytest.raises(
+        ConfigurationError,
+        match=re.escape(
+            "Units of total_capital_cost (USD_2018) are not consistent with expected units (USD_2020)"
+            "\nExpected units are based on the base currency and base period defined at the time of building the costing block."
+            "\nEnsure that base currency or base period are not changed after the costing block has been built."
+        ),
+    ):
+        m = pyo.ConcreteModel()
+        m.fs = idc.FlowsheetBlock(dynamic=False)
+        m.fs.costing = WaterTAPCosting()
+        m.fs.costing.cost_process()
 
-    m.fs.costing.base_currency_year = 2010
-    m.fs.costing.add_LCOW(10 * pyo.units.m**3 / pyo.units.s)
-    assert m.fs.costing.config.base_currency_year == 2009
-    assert m.fs.costing.base_currency == pyo.units.USD_2009
-    assert m.fs.costing.config.base_period == "month"
-    assert m.fs.costing.base_period == pyo.units.month
-
-    # Test that units are reverted correctly to configuration values when changing base currency and period after build
-    m = pyo.ConcreteModel()
-    m.fs = idc.FlowsheetBlock(dynamic=False)
-    m.fs.costing = WaterTAPCosting(base_currency_year=2009, base_period="month")
-    m.fs.costing.cost_process()
-
-    m.fs.costing.base_currency = pyo.units.USD_2010
-    m.fs.costing.add_LCOW(10 * pyo.units.m**3 / pyo.units.s)
-    assert m.fs.costing.base_currency is m.fs.costing._base_currency
-    assert m.fs.costing.config.base_currency_year == 2009
-    assert m.fs.costing.base_currency == pyo.units.USD_2009
-    assert m.fs.costing.config.base_period == "month"
-    assert m.fs.costing.base_period == pyo.units.month
-
-    # Test that units are reverted correctly to case study yaml values when changing base currency configuration after build
-    m = pyo.ConcreteModel()
-    m.fs = idc.FlowsheetBlock(dynamic=False)
-    m.fs.costing = WaterTAPCosting()
-    m.fs.costing.cost_process()
-
-    m.fs.costing.config.base_currency_year = 2020
-    m.fs.costing.add_LCOW(10 * pyo.units.m**3 / pyo.units.s)
-
-    assert m.fs.costing.base_currency == pyo.units.USD_2018
-    assert m.fs.costing.base_period == pyo.units.year
+        m.fs.costing.base_currency = pyo.units.USD_2020
+        m.fs.costing.add_LCOW(10 * pyo.units.m**3 / pyo.units.s)
 
 
 @pytest.mark.component

@@ -506,17 +506,9 @@ class TestWorkflow:
 @pytest.mark.component
 def test_watertap_costing_config_zo():
 
-    here = os.path.dirname(os.path.abspath(__file__))
+    # Test default behavior for ZeroOrderCosting
 
-    # Test that passing base_currency_year when it is also defined in yaml will use the base_currency from config argument
-    m = ConcreteModel()
-    m.fs = FlowsheetBlock(dynamic=False)
-    m.fs.costing = ZeroOrderCosting(base_currency_year=2001)
-
-    assert m.fs.costing.config.base_currency_year == 2001
-    assert m.fs.costing.base_currency == pyunits.USD_2001
-
-    # Test where a case_study_definition does not specify base_currency and base_period, use values from default_case_study yaml
+    # Test where a case_study_definition is not provided and no config arguments are provided, use values from default_case_study yaml
     m = ConcreteModel()
     m.fs = FlowsheetBlock(dynamic=False)
     m.fs.costing = ZeroOrderCosting()
@@ -524,33 +516,51 @@ def test_watertap_costing_config_zo():
 
     cs = _load_case_study_definition(m.fs.costing)
 
-    # Create a temporary case study yaml without base_currency and/or base_period
+    # Create a temporary case study yaml without base_currency
+    here = os.path.dirname(os.path.abspath(__file__))
     cs.pop("base_currency", None)
+    cs["base_period"] = "month"
     temp_path1 = f"{here}/no_base_currency_base_period.yaml"
     with open(temp_path1, "w", encoding="utf-8") as tf:
         yaml.safe_dump(cs, tf, sort_keys=False)
 
-    # Test where a case_study_definition does not specify base_currency and base_period, use values from watertap_costing package
+    # Test where a case_study_definition does not specify base_currency.
+    # Use base_currency from watertap_costing package, and base_period specified in the case study yaml
     m = ConcreteModel()
     m.fs = FlowsheetBlock(dynamic=False)
     m.fs.costing = ZeroOrderCosting(case_study_definition=temp_path1)
     assert m.fs.costing.base_currency == pyunits.USD_2018
-    assert m.fs.costing.base_period == pyunits.year
+    assert (
+        m.fs.costing.base_period == pyunits.month
+    )  # specified in the temporary case study yaml
 
-    # Check that the base_currency_year from the config is used and base_period default in watertap_costing is applied
+    # Create a temporary case study yaml without base_period
+    cs.pop("base_period", None)
+    temp_path1 = f"{here}/no_base_currency_base_period.yaml"
+    with open(temp_path1, "w", encoding="utf-8") as tf:
+        yaml.safe_dump(cs, tf, sort_keys=False)
+
+    # Test where a case_study_definition does not specify base_period, use base_period values from watertap_costing package
     m = ConcreteModel()
     m.fs = FlowsheetBlock(dynamic=False)
-    m.fs.costing = ZeroOrderCosting(
-        case_study_definition=temp_path1, base_currency_year=2000
-    )
+    m.fs.costing = ZeroOrderCosting(case_study_definition=temp_path1)
+    assert m.fs.costing.base_currency == pyunits.USD_2018
+    assert (
+        m.fs.costing.base_period == pyunits.year
+    )  # default from watertap_costing package
+
+    # Update base_currency in yaml to 2020
+    cs["base_currency"] = "USD_2000"
+    temp_path1 = f"{here}/base_currency_2020.yaml"
+    with open(temp_path1, "w", encoding="utf-8") as tf:
+        yaml.safe_dump(cs, tf, sort_keys=False)
+
+    m = ConcreteModel()
+    m.fs = FlowsheetBlock(dynamic=False)
+    m.fs.costing = ZeroOrderCosting(case_study_definition=temp_path1)
     m.fs.costing.cost_process()
 
-    assert m.fs.costing.config.base_currency_year == 2000
-    assert m.fs.costing.base_currency == pyunits.USD_2000
-
-    # Check that base_period will be used from yaml despite being in config
-    assert m.fs.costing.config.base_period == None
-    assert m.fs.costing.base_period == pyunits.year
+    # Check that the units of the total capital and operating costs are consistent with the base currency and period
     assert pyunits.get_units(m.fs.costing.total_capital_cost) == pyunits.get_units(
         pyunits.USD_2000
     )
@@ -572,56 +582,98 @@ def test_watertap_costing_config_zo():
     assert pyunits.get_units(
         m.fs.costing.maintenance_costs_percent_FCI
     ) == pyunits.get_units(pyunits.year**-1)
+
     assert pyunits.get_units(
         m.fs.costing.laboratory_fees_percent_FCI
     ) == pyunits.get_units(pyunits.year**-1)
+
     assert pyunits.get_units(
         m.fs.costing.insurance_and_taxes_percent_FCI
     ) == pyunits.get_units(pyunits.year**-1)
 
-    cs.pop("base_period", None)
-    with open(temp_path1, "w", encoding="utf-8") as tf:
-        yaml.safe_dump(cs, tf, sort_keys=False)
+    # Clean up the temporary case study yaml file after the test
+    os.remove(temp_path1)
 
-    # Check that the base_currency_year and base_period from the config is used
+    # Test that Configuration Error is raised when changing base currency after build
+    with pytest.raises(
+        ConfigurationError,
+        match=re.escape(
+            "Units of total_capital_cost (MUSD_2018) are not consistent with expected units (USD_2020)"
+            "\nExpected units are based on the base currency and base period defined at the time of building the costing block."
+            "\nEnsure that base currency or base period are not changed after the costing block has been built."
+        ),
+    ):
+        m = ConcreteModel()
+        m.fs = FlowsheetBlock(dynamic=False)
+        m.fs.costing = ZeroOrderCosting()
+        m.fs.costing.cost_process()
+
+        m.fs.costing.base_currency = pyunits.USD_2020
+        m.fs.costing.add_LCOW(10 * pyunits.m**3 / pyunits.s)
+
+
+@pytest.mark.component
+def test_watertap_costing_config_overrides_yamls():
+
+    # Check that the base_currency_year from the config is used
     m = ConcreteModel()
     m.fs = FlowsheetBlock(dynamic=False)
-    m.fs.costing = ZeroOrderCosting(
-        case_study_definition=temp_path1, base_currency_year=2000, base_period="day"
-    )
-    m.fs.costing.cost_process()
+    m.fs.costing = ZeroOrderCosting(base_currency_year=2000)
 
     assert m.fs.costing.config.base_currency_year == 2000
     assert m.fs.costing.base_currency == pyunits.USD_2000
-    assert m.fs.costing.config.base_period == "day"
-    assert m.fs.costing.base_period == pyunits.day
-    assert pyunits.get_units(m.fs.costing.total_capital_cost) == pyunits.get_units(
-        pyunits.USD_2000
+
+    cs = _load_case_study_definition(m.fs.costing)
+    here = os.path.dirname(os.path.abspath(__file__))
+
+    # Update base_period to month
+    cs["base_period"] = "month"
+    temp_path1 = f"{here}/updated_base_period.yaml"
+    with open(temp_path1, "w", encoding="utf-8") as tf:
+        yaml.safe_dump(cs, tf, sort_keys=False)
+
+    # Check that base_currency matches config argument and base_period matches the YAML
+    m = ConcreteModel()
+    m.fs = FlowsheetBlock(dynamic=False)
+    m.fs.costing = ZeroOrderCosting(
+        case_study_definition=temp_path1, base_currency_year=2000
     )
-    assert pyunits.get_units(m.fs.costing.total_operating_cost) == pyunits.get_units(
-        pyunits.USD_2000 / pyunits.day
+
+    m.fs.costing._validate_watertap_costing_config()
+    assert m.fs.costing.base_currency == pyunits.USD_2000
+    assert m.fs.costing.base_period == pyunits.month
+
+    # Check that base_currency and base_period from the config arguments override the YAML
+    m = ConcreteModel()
+    m.fs = FlowsheetBlock(dynamic=False)
+    m.fs.costing = ZeroOrderCosting(
+        case_study_definition=temp_path1, base_currency_year=2000, base_period="year"
     )
-    assert pyunits.get_units(m.fs.costing.electricity_cost) == pyunits.get_units(
-        pyunits.USD_2000 / pyunits.kWh
-    )
-    assert pyunits.get_units(m.fs.costing.plant_lifetime) == pyunits.get_units(
-        pyunits.year
-    )
-    assert pyunits.get_units(m.fs.costing.capital_recovery_factor) == pyunits.get_units(
-        pyunits.year**-1
-    )
-    assert pyunits.get_units(m.fs.costing.salaries_percent_FCI) == pyunits.get_units(
-        pyunits.day**-1
-    )
-    assert pyunits.get_units(
-        m.fs.costing.maintenance_costs_percent_FCI
-    ) == pyunits.get_units(pyunits.day**-1)
-    assert pyunits.get_units(
-        m.fs.costing.laboratory_fees_percent_FCI
-    ) == pyunits.get_units(pyunits.day**-1)
-    assert pyunits.get_units(
-        m.fs.costing.insurance_and_taxes_percent_FCI
-    ) == pyunits.get_units(pyunits.day**-1)
+
+    m.fs.costing.cost_process()
+
+    m.fs.costing._validate_watertap_costing_config()
+    assert m.fs.costing.base_currency == pyunits.USD_2000
+    assert m.fs.costing.base_period == pyunits.year
+
+    os.remove(temp_path1)
+
+
+@pytest.mark.component
+def test_watertap_costing_invalid_base_currency_and_period_units():
+
+    m = ConcreteModel()
+    m.fs = FlowsheetBlock(dynamic=False)
+    m.fs.costing = ZeroOrderCosting()
+
+    cs = _load_case_study_definition(m.fs.costing)
+
+    # Create a temporary case study yaml without base_currency
+    here = os.path.dirname(os.path.abspath(__file__))
+    cs.pop("base_currency", None)
+    temp_path1 = f"{here}/no_base_currency_base_period.yaml"
+    with open(temp_path1, "w", encoding="utf-8") as tf:
+        yaml.safe_dump(cs, tf, sort_keys=False)
 
     # Check invalid base_currency_year and base_period configurations
     with pytest.raises(
@@ -657,16 +709,6 @@ def test_watertap_costing_config_zo():
         m.fs.costing = ZeroOrderCosting(
             case_study_definition=temp_path1, base_period="kilogram"
         )
-
-    # Check that base_currency or base_period match config arguments even if yaml is provided
-    m = ConcreteModel()
-    m.fs = FlowsheetBlock(dynamic=False)
-    m.fs.costing = ZeroOrderCosting(
-        case_study_definition=temp_path1, base_currency_year=2000, base_period="month"
-    )
-    m.fs.costing._validate_watertap_costing_config()
-    assert m.fs.costing.base_currency == pyunits.USD_2000
-    assert m.fs.costing.base_period == pyunits.month
 
     os.remove(temp_path1)
 

@@ -20,6 +20,7 @@ from pyomo.util.calc_var_value import calculate_variable_from_constraint
 from pyomo.core.expr.visitor import identify_variables
 
 from idaes.core.base.costing_base import register_idaes_currency_units
+from pyomo.core.base.units_container import _PyomoUnit
 from idaes.core import declare_process_block_class, UnitModelBlockData
 from idaes.core.base.costing_base import FlowsheetCostingBlockData
 from idaes.models.unit_models import Mixer, HeatExchanger, Heater, CSTR
@@ -81,14 +82,6 @@ class WaterTAPCostingBlockData(FlowsheetCostingBlockData):
         self.base_currency = None
         self.base_period = None
 
-        # Hidden variables for internal tracking of base currency and period
-        self._base_currency = None
-        self._base_period = None
-        self._base_currency_year = None
-
-        # Boolean to track if the base currency and period have been defined
-        self._base_currency_period_defined = False
-
         if "case_study_definition" in self.config:
             # it is a ZeroOrderCosting block, so we preferentially
             # use the values from the _cs_def if available
@@ -98,8 +91,7 @@ class WaterTAPCostingBlockData(FlowsheetCostingBlockData):
                 )
                 # Check if base currency year is valid
                 self._check_base_currency_year(base_currency_year)
-                # Assign the base currency year to the internal variable
-                self._base_currency_year = base_currency_year
+
                 if isinstance(self._cs_def["base_currency"], int):
                     # Allow users to pass only the year for the base currency via yaml
                     self.base_currency = getattr(
@@ -109,8 +101,7 @@ class WaterTAPCostingBlockData(FlowsheetCostingBlockData):
                     self.base_currency = getattr(
                         pyo.units, self._cs_def["base_currency"]
                     )
-                # Assign the base currency to the internal variable
-                self._base_currency = self.base_currency
+
                 _log.info(
                     f"Setting base_currency from case study yaml: {self.base_currency}"
                 )
@@ -123,12 +114,8 @@ class WaterTAPCostingBlockData(FlowsheetCostingBlockData):
                 bs_str = (
                     "year" if self.base_period == pyo.units.year else self.base_period
                 )
-                # Assign the base period to the internal variable
-                self._base_period = self.base_period
-                _log.info(f"Setting base_period from case study yaml: {bs_str}")
 
-            # Mark that the base currency and period have been defined
-            self._base_currency_period_defined = True
+                _log.info(f"Setting base_period from case study yaml: {bs_str}")
 
         # For ZO unit models where a config argument was provided, update the base currency to use config argument
         if self.config.base_currency_year is not None:
@@ -136,9 +123,6 @@ class WaterTAPCostingBlockData(FlowsheetCostingBlockData):
             self.base_currency = getattr(
                 pyo.units, f"USD_{self.config.base_currency_year}"
             )
-            # Assign the base currency year to the internal variable
-            self._base_currency_year = self.config.base_currency_year
-            self._base_currency = self.base_currency
             _log.info(f"Setting base_currency from config: {self.base_currency}")
 
         # If the base currency year and base currency is not set or specified in the config, use the default base_currency USD_2018
@@ -148,14 +132,12 @@ class WaterTAPCostingBlockData(FlowsheetCostingBlockData):
             )
             self.config.base_currency_year = 2018
             self.base_currency = pyo.units.USD_2018
-            self._base_currency = self.base_currency
 
         # For ZO unit models where a config argument was provided, update the base period to use config argument if it is valid
         if self.config.base_period is not None:
             self._check_base_period(self.config.base_period)
             self.base_period = getattr(pyo.units, self.config.base_period)
             # Assign the base period to the internal variable
-            self._base_period = self.base_period
             _log.info(f"Setting base_period from config: {self.config.base_period}")
 
         # If the base period is not set or specified in the config, use the default base_period 'year'
@@ -165,41 +147,61 @@ class WaterTAPCostingBlockData(FlowsheetCostingBlockData):
             )
             self.config.base_period = "year"
             self.base_period = pyo.units.year
-            self._base_period = self.base_period
-
-        self._base_currency_period_defined = True
 
     def _validate_watertap_costing_config(self):
         """
         Validate the configuration of a WaterTAP costing block
         and set the base_currency and base_period attributes.
         """
+        self._check_base_currency(self.base_currency)
 
-        if getattr(self, "_base_currency_period_defined", None) is True:
-            if (
-                self.base_currency is not self._base_currency
-                or self.base_period is not self._base_period
-            ):
-                # Users cannot manually re-set base_currency and base_period
-                msg = "base_currency and base_period are already set:"
-                msg += f" base_currency = {self._base_currency}, base_period = {self._base_period}"
-                _log.warning(msg)
+        expected_units = {
+            "total_capital_cost": self.base_currency,
+            "total_operating_cost": self.base_currency / self.base_period,
+            "electricity_cost": self.base_currency / pyo.units.kWh,
+            "aggregate_capital_cost": self.base_currency,
+        }
+        checks = [
+            (name, getattr(self, name, None), units)
+            for name, units in expected_units.items()
+        ]
+        aggregate_flow_costs = getattr(self, "aggregate_flow_costs", None)
+        if aggregate_flow_costs is not None:
+            for flow, var in aggregate_flow_costs.items():
+                checks.append(
+                    (
+                        f"aggregate_flow_costs[{flow}]",
+                        var,
+                        self.base_currency / self.base_period,
+                    )
+                )
 
-                # Reassign the base_currency and base_period from the existing attributes
-                self.base_currency = getattr(self, "_base_currency")
-                self.base_period = getattr(self, "_base_period")
-
-        if (
-            getattr(self, "_base_currency", None) is None
-            or getattr(self, "_base_period", None) is None
-        ):
-            self.set_base_currency_and_period()
+        for name, var, units in checks:
+            if var is None:
+                continue
+            if pyo.units.get_units(var) != pyo.units.get_units(units):
+                raise ConfigurationError(
+                    f"Units of {name} ({pyo.units.get_units(var)}) are not consistent with expected units ({pyo.units.get_units(units)})"
+                    f"\nExpected units are based on the base currency and base period defined at the time of building the costing block."
+                    f"\nEnsure that base currency or base period are not changed after the costing block has been built."
+                )
 
     @staticmethod
     def _check_base_currency_year(base_currency_year):
         if getattr(pyo.units, f"USD_{base_currency_year}", None) is None:
             raise ConfigurationError(
                 f"Base currency year {base_currency_year} is not supported by the CPI index"
+            )
+
+    @staticmethod
+    def _check_base_currency(base_currency):
+        if not isinstance(base_currency, _PyomoUnit):
+            raise ConfigurationError(
+                f"Base currency {base_currency} must be given in Pyomo units input format"
+            )
+        if getattr(pyo.units, str(base_currency), None) is None:
+            raise ConfigurationError(
+                f"Base currency {base_currency} is not supported by the CPI index"
             )
 
     @staticmethod
@@ -654,8 +656,6 @@ class WaterTAPCostingBlockData(FlowsheetCostingBlockData):
             period=period,
         )
 
-        self._validate_watertap_costing_config()
-
         self.add_component(
             name,
             pyo.Expression(
@@ -804,6 +804,8 @@ class WaterTAPCostingBlockData(FlowsheetCostingBlockData):
         The derived class should add constraints for total_capital_cost
         and total_operating_cost
         """
+        self._validate_watertap_costing_config()
+
         self.total_capital_cost = pyo.Var(
             initialize=0,
             doc="Total capital cost of the process",
@@ -874,7 +876,7 @@ class WaterTAPCostingBlockData(FlowsheetCostingBlockData):
         """
 
         self.register_currency_definitions()
-        self._validate_watertap_costing_config()
+        self.set_base_currency_and_period()
 
         self.utilization_factor = pyo.Var(
             initialize=0.9,
@@ -1022,6 +1024,7 @@ class WaterTAPCostingBlockData(FlowsheetCostingBlockData):
         Args:
             None
         """
+        self._validate_watertap_costing_config()
         super().aggregate_costs()
         c_units = self.base_currency
 
@@ -1219,7 +1222,6 @@ class WaterTAPCostingDetailedData(WaterTAPCostingBlockData):
         flows, and then calls the build_process_costs method from the
         associated costing package.
         """
-        self._validate_watertap_costing_config()
 
         self.aggregate_costs()
         self.build_process_costs()
