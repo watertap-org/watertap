@@ -642,6 +642,8 @@ def test_watertap_costing_config_overrides_yamls():
     m.fs.costing._validate_watertap_costing_config()
     assert m.fs.costing.base_currency == pyunits.USD_2000
     assert m.fs.costing.base_period == pyunits.month
+    assert m.fs.costing.config.base_currency == "USD_2000"
+    assert m.fs.costing.config.base_period == "month"
 
     # Check that base_currency and base_period from the config arguments override the YAML
     m = ConcreteModel()
@@ -655,6 +657,8 @@ def test_watertap_costing_config_overrides_yamls():
     m.fs.costing._validate_watertap_costing_config()
     assert m.fs.costing.base_currency == pyunits.USD_2000
     assert m.fs.costing.base_period == pyunits.year
+    assert m.fs.costing.config.base_currency == "USD_2000"
+    assert m.fs.costing.config.base_period == "year"
 
     os.remove(temp_path1)
 
@@ -724,52 +728,41 @@ def test_watertap_costing_invalid_base_currency_and_period_units():
     # Raises error due to invalid base currency year in the yaml first
     with pytest.raises(
         ConfigurationError,
-        match=re.escape("Base currency year 42 is not supported by the CPI index"),
+        match=re.escape(
+            'Base currency FOO_42 must be given in Pyomo units input format or in "MUSD_20XX" or "USD_20XX" format'
+        ),
     ):
         m = ConcreteModel()
         m.fs = FlowsheetBlock(dynamic=False)
         m.fs.costing = ZeroOrderCosting(
             case_study_definition=temp_path2,
-            base_currency_year=2000,
             base_period="year",
         )
 
-    # Test invalid base currency year as int
-    cs["base_currency"] = 4200
+    # Test invalid base currency year
+    cs["base_currency"] = "USD_2020"
+    cs["base_currency_year"] = 2000
     with open(temp_path2, "w", encoding="utf-8") as tf:
         yaml.safe_dump(cs, tf, sort_keys=False)
 
     with pytest.raises(
-        ConfigurationError,
-        match=re.escape("Base currency year 4200 is not supported by the CPI index"),
+        ValueError,
+        match=re.escape(
+            "Mismatch between base_currency (USD_2020) and base_currency_year (2000)"
+        ),
     ):
         m = ConcreteModel()
         m.fs = FlowsheetBlock(dynamic=False)
         m.fs.costing = ZeroOrderCosting(
             case_study_definition=temp_path2,
-            base_currency_year=2000,
             base_period="decade",
         )
-
-    # Test *valid* base_currency entry as int
-    cs["base_currency"] = 2022
-    with open(temp_path2, "w", encoding="utf-8") as tf:
-        yaml.safe_dump(cs, tf, sort_keys=False)
-
-    m = ConcreteModel()
-    m.fs = FlowsheetBlock(dynamic=False)
-    m.fs.costing = ZeroOrderCosting(
-        case_study_definition=temp_path2,
-        base_currency_year=2000,
-    )
-    # Check that base_currency gets set via the int provided in the as config argument
-    assert m.fs.costing.config.base_currency_year == 2000
-    assert m.fs.costing.base_currency == pyunits.USD_2000
 
     os.remove(temp_path2)
 
     # Test valid base_currency but invalid base_period unit
     cs["base_currency"] = "USD_2020"
+    cs.pop("base_currency_year", None)
     cs["base_period"] = "sandwich"
     temp_path3 = f"{here}/invalid_base_period.yaml"
 
@@ -801,7 +794,7 @@ def test_watertap_costing_invalid_base_currency_and_period_units():
 
     os.remove(temp_path3)
 
-    # Test is valid base_period is overridden by an invalid config argument
+    # Test if valid base_period is overridden by an invalid config argument
     cs["base_period"] = "day"
     temp_path4 = f"{here}/valid_base_period.yaml"
 

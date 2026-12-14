@@ -51,6 +51,14 @@ class WaterTAPCostingBlockData(FlowsheetCostingBlockData):
 
     CONFIG = FlowsheetCostingBlockData.CONFIG()
     CONFIG.declare(
+        "base_currency",
+        ConfigValue(
+            default=None,
+            domain=str,
+            doc="Base currency units. If not provided, default it is USD_2018.",
+        ),
+    )
+    CONFIG.declare(
         "base_currency_year",
         ConfigValue(
             default=None,
@@ -78,82 +86,134 @@ class WaterTAPCostingBlockData(FlowsheetCostingBlockData):
         # Register currency and conversion rates based on CE Index
         register_idaes_currency_units()
 
+    @staticmethod
+    def _get_currency_year(currency):
+        # Works for both pyo.units objects and "USD_20XX"/"MUSD_20XX" strings
+        return int(str(currency).split("_")[-1])
+
     def set_base_currency_and_period(self):
         self.base_currency = None
+        self.base_currency_year = None
         self.base_period = None
 
-        if "case_study_definition" in self.config:
-            # it is a ZeroOrderCosting block, so we preferentially
-            # use the values from the _cs_def if available
-            if "base_currency" in self._cs_def:
-                base_currency_year = int(
-                    str(self._cs_def["base_currency"]).split("_")[-1]
+        cs_def = self._cs_def if "case_study_definition" in self.config else {}
+
+        # Config arguments take priority over the case study definition
+        if (
+            self.config.base_currency_year is not None
+            and self.config.base_currency is not None
+        ):
+            # Check if base currency year is valid and matches the one specified in base_currency_year if available
+            self._check_base_currency_year(self.config.base_currency_year)
+            base_currency_year = self._get_currency_year(self.config.base_currency)
+
+            if self.config.base_currency_year != base_currency_year:
+                raise ValueError(
+                    f"Mismatch between base_currency_year ({self.config.base_currency_year}) and base_currency ({self.config.base_currency})"
                 )
-                # Check if base currency year is valid
+            self.base_currency = getattr(
+                pyo.units, f"USD_{self.config.base_currency_year}"
+            )
+            self.base_currency_year = self.config.base_currency_year
+            _log.info(f"Setting base_currency from config: {self.base_currency}")
+
+        elif self.config.base_currency_year is not None:
+            self._check_base_currency_year(self.config.base_currency_year)
+            self.base_currency_year = self.config.base_currency_year
+            self.base_currency = getattr(pyo.units, f"USD_{self.base_currency_year}")
+            self.config.base_currency = f"USD_{self.base_currency_year}"
+
+            _log.info(
+                f"Setting base_currency from config argument: {self.config.base_currency}"
+            )
+
+        elif self.config.base_currency is not None:
+            # Get it as USD_20xx
+            base_currency = self._check_base_currency(self.config.base_currency)
+            self.base_currency_year = self._get_currency_year(base_currency)
+            self.config.base_currency_year = self._get_currency_year(base_currency)
+            self.base_currency = base_currency
+            _log.info(
+                f"Setting base_currency from config argument: {self.config.base_currency}"
+            )
+
+        elif "base_currency_year" in cs_def or "base_currency" in cs_def:
+            # Check the case study definition for base_currency definition
+            if "base_currency_year" in cs_def:
+                base_currency_year = int(cs_def["base_currency_year"])
                 self._check_base_currency_year(base_currency_year)
+                self.base_currency_year = base_currency_year
+                self.base_currency = getattr(
+                    pyo.units, f"MUSD_{self.base_currency_year}"
+                )
 
-                if isinstance(self._cs_def["base_currency"], int):
-                    # Allow users to pass only the year for the base currency via yaml
-                    self.base_currency = getattr(
-                        pyo.units, f"USD_{self._cs_def['base_currency']}"
-                    )
-                else:
-                    self.base_currency = getattr(
-                        pyo.units, self._cs_def["base_currency"]
+                if "base_currency" not in cs_def:
+                    _log.info(
+                        f"Setting base_currency from case study yaml: {self.base_currency}"
                     )
 
+            if "base_currency" in cs_def:
+                base_currency = self._check_base_currency(cs_def["base_currency"])
+                base_currency_year = self._get_currency_year(base_currency)
+
+                if (
+                    self.base_currency_year is not None
+                    and self.base_currency_year != base_currency_year
+                ):
+                    raise ValueError(
+                        f"Mismatch between base_currency ({base_currency}) and base_currency_year ({self.base_currency_year})"
+                    )
+
+                self.base_currency_year = base_currency_year
+                self.base_currency = base_currency
                 _log.info(
                     f"Setting base_currency from case study yaml: {self.base_currency}"
                 )
 
-            if "base_period" in self._cs_def:
-                # Check if base period is valid
-                self._check_base_period(self._cs_def["base_period"])
-                self.base_period = getattr(pyo.units, self._cs_def["base_period"])
-                # str representation of year is "a"
-                bs_str = (
-                    "year" if self.base_period == pyo.units.year else self.base_period
-                )
+            self.config.base_currency = str(self.base_currency)
+            self.config.base_currency_year = self.base_currency_year
 
-                _log.info(f"Setting base_period from case study yaml: {bs_str}")
-
-        # For ZO unit models where a config argument was provided, update the base currency to use config argument
-        if self.config.base_currency_year is not None:
-            self._check_base_currency_year(self.config.base_currency_year)
-            self.base_currency = getattr(
-                pyo.units, f"USD_{self.config.base_currency_year}"
-            )
-            _log.info(f"Setting base_currency from config: {self.base_currency}")
-
-        # If the base currency year and base currency is not set or specified in the config, use the default base_currency USD_2018
-        elif self.config.base_currency_year is None and self.base_currency is None:
+        # If the base currency year and base currency is not set in the config or case study, use the default base_currency USD_2018
+        else:
             _log.info(
                 "Base currency year not specified in config or case_study_definition, using default value: 2018"
             )
             self.config.base_currency_year = 2018
             self.base_currency = pyo.units.USD_2018
+            self.base_currency_year = 2018
+            self.config.base_currency = f"USD_{self.base_currency_year}"
 
-        # For ZO unit models where a config argument was provided, update the base period to use config argument if it is valid
+        # Config base period takes priority over the case study definition
         if self.config.base_period is not None:
-            self._check_base_period(self.config.base_period)
-            self.base_period = getattr(pyo.units, self.config.base_period)
-            # Assign the base period to the internal variable
-            _log.info(f"Setting base_period from config: {self.config.base_period}")
+            self.base_period = self._check_base_period(self.config.base_period)
+            _log.info(
+                f"Setting base_period from config: {str.lower(self.config.base_period)}"
+            )
 
-        # If the base period is not set or specified in the config, use the default base_period 'year'
-        elif self.config.base_period is None and self.base_period is None:
+        elif "base_period" in cs_def:
+            self.base_period = self._check_base_period(cs_def["base_period"])
+            # str representation of year is "a"
+            bs_str = "year" if self.base_period == pyo.units.year else self.base_period
+            _log.info(f"Setting base_period from case study yaml: {bs_str}")
+
+        else:
             _log.info(
                 "Base period not specified in config or case_study_definition, using default value: year"
             )
-            self.config.base_period = "year"
             self.base_period = pyo.units.year
+
+        if self.config.base_period is None:
+            self.config.base_period = (
+                "year" if self.base_period == pyo.units.year else str(self.base_period)
+            )
 
     def _validate_watertap_costing_config(self):
         """
         Validate the configuration of a WaterTAP costing block
         and set the base_currency and base_period attributes.
         """
-        self._check_base_currency(self.base_currency)
+        self.base_currency = self._check_base_currency(self.base_currency)
+        self.base_period = self._check_base_period(self.base_period)
 
         expected_units = {
             "total_capital_cost": self.base_currency,
@@ -195,26 +255,36 @@ class WaterTAPCostingBlockData(FlowsheetCostingBlockData):
 
     @staticmethod
     def _check_base_currency(base_currency):
+        # Check if the base currency is a valid Pyomo unit
         if not isinstance(base_currency, _PyomoUnit):
-            raise ConfigurationError(
-                f"Base currency {base_currency} must be given in Pyomo units input format"
-            )
+            # Check if the base currency is given in the format USD_20XX or MUSD_20XX
+            if not isinstance(base_currency, str) or "USD" not in base_currency:
+                raise ConfigurationError(
+                    f'Base currency {base_currency} must be given in Pyomo units input format or in "MUSD_20XX" or "USD_20XX" format'
+                )
         if getattr(pyo.units, str(base_currency), None) is None:
             raise ConfigurationError(
                 f"Base currency {base_currency} is not supported by the CPI index"
             )
+        return getattr(pyo.units, str(base_currency))
 
     @staticmethod
     def _check_base_period(base_period):
-        try:
-            bp = getattr(pyo.units, base_period)
-        except AttributeError:
-            raise ConfigurationError(f"{base_period} is not a valid unit.")
+        # Check if the base period is a valid Pyomo unit of time
+        if not isinstance(base_period, _PyomoUnit):
+            try:
+                bp = getattr(pyo.units, str.lower(base_period))
+            except AttributeError:
+                raise ConfigurationError(f"{base_period} is not a valid unit.")
+        else:
+            bp = base_period
 
         if not bp._pint_unit.dimensionality == "[time]":
             msg = f"base_period configuration must be a unit of time "
             msg += f"but got {base_period} {bp._pint_unit.dimensionality}."
             raise ConfigurationError(msg)
+        else:
+            return bp
 
     def add_levelized_cost(
         self, flow_rate, name="levelized_cost", flow_basis=None, flow_basis_units=None

@@ -85,7 +85,7 @@ it is defined via the ``base_currency_year`` configuration argument  (e.g., ``m.
 In either case, the default costing year is 2018, but users can specify a different year between 1990 and 2023.
 
 .. note::
-    Users can specify the ``base_currency`` in the case study yaml either as a string (e.g., ``"USD_2022"``) or as an integer representing the year (e.g., ``2022``). 
+    Users should specify the ``base_currency`` in the case study yaml either as a string (e.g., ``"USD_2022"``). 
 
 
 Other technoeconomic factors used to calculate various system metrics, capital, and operating costs are presented in the table below:
