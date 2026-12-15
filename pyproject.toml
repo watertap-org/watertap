@@ -87,8 +87,8 @@ dev = [
     "pytest-cov",
 
     # pylint and astroid should be pinned to exact versions
-    "pylint==3.3.9", 
-    "astroid==3.3.11",
+    "pylint==4.1.3", 
+    "astroid==4.3.4",
 
     # docs
     "sphinx==7.1.*",
