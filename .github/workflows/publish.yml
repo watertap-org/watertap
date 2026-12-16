@@ -17,7 +17,7 @@ env:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout code to be packaged
         uses: actions/checkout@v6
@@ -77,7 +77,7 @@ jobs:
   test-whl:
     needs: [build]
     name: Test watertap from .whl file
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
 
     steps:
       - uses: actions/download-artifact@v8
@@ -125,7 +125,7 @@ jobs:
           pytest --pyargs watertap -x -vv
   upload-test-pypi:
     needs: [test-whl]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions:
       id-token: write
     environment: test-release
@@ -142,7 +142,7 @@ jobs:
           repository-url: https://test.pypi.org/legacy/
 
   install-test-pypi:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: [upload-test-pypi]
 
     steps:
@@ -173,7 +173,7 @@ jobs:
           pytest --pyargs watertap -x -vv
   upload-pypi:
     needs: [install-test-pypi]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions:
       id-token: write
     environment: release
@@ -190,7 +190,7 @@ jobs:
   env-snapshot:
     name: Create and collect env snapshot
     needs: [upload-pypi]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions:
       contents: write
     env:
