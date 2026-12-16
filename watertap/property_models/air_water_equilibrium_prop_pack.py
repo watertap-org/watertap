@@ -2268,6 +2268,8 @@ class AirWaterEqStateBlockData(StateBlockData):
                 doc="Saturation vapor pressure of water",
             )
 
+            rule_pressure_vap_sat = None
+
             if (
                 self.params.config.saturation_vapor_pressure_calculation
                 == SaturationVaporPressureCalculation.Huang
