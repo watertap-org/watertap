@@ -24,18 +24,26 @@ import pytest
 from pyomo.environ import (
     ConcreteModel,
     Suffix,
+    assert_optimal_termination,
+    value,
 )
 
 from idaes.core import (
     FlowsheetBlock,
 )
+from idaes.core.util.model_statistics import degrees_of_freedom
 from idaes.core.util.scaling import (
     get_jacobian,
     jacobian_cond,
 )
 from watertap.core.solvers import get_solver
 
-from watertap.unit_models.anaerobic_digester import AD, ADScaler
+from watertap.unit_models.anaerobic_digester import (
+    AD,
+    ADInitializationMethod,
+    ADScaler,
+    _methanogen_reaction_keys,
+)
 from watertap.property_models.unit_specific.anaerobic_digestion.adm1_properties import (
     ADM1ParameterBlock,
 )
@@ -58,7 +66,7 @@ solver = get_solver()
 
 
 # TODO: Refine testing once iscale functionality has been deprecated/removed
-def build():
+def build(**unit_kwargs):
     m = ConcreteModel()
     m.fs = FlowsheetBlock(dynamic=False)
 
@@ -72,6 +80,7 @@ def build():
         reaction_package=m.fs.rxn_props,
         has_heat_transfer=True,
         has_pressure_change=False,
+        **unit_kwargs,
     )
 
     # Set the operating conditions
@@ -249,6 +258,58 @@ class TestAnaerobicDigester(UnitTestHarness):
         }
 
         return m
+
+
+class TestADHealthyRootInitialization:
+    """Tests for ADInitializationMethod.healthy_root_auto (standard ADM1 path)."""
+
+    def test_methanogen_reaction_keys_adm1(self):
+        m = build()
+        # Acetoclastic first, then hydrogenotrophic
+        assert _methanogen_reaction_keys(m.fs.rxn_props) == ["R11", "R12"]
+
+    @pytest.mark.integration
+    def test_healthy_root_auto_adm1(self):
+        m = build(initialization_method=ADInitializationMethod.healthy_root_auto)
+        assert degrees_of_freedom(m) == 0
+
+        m.fs.unit.initialize()
+
+        # Initialization should land on the methane-producing root, not washout
+        props_out = m.fs.unit.liquid_phase.properties_out[0]
+        assert value(props_out.conc_mass_comp["X_ac"]) > 1e-3
+        assert value(props_out.conc_mass_comp["X_h2"]) > 1e-3
+        assert value(m.fs.unit.vapor_outlet.conc_mass_comp[0, "S_ch4"]) > 1e-3
+
+        # The unit should solve cleanly from the initialized point
+        results = solver.solve(m)
+        assert_optimal_termination(results)
+        assert degrees_of_freedom(m) == 0
+
+        # Same (healthy) solution as the reference case in TestAnaerobicDigester
+        assert value(props_out.conc_mass_comp["X_ac"]) == pytest.approx(
+            0.7606534, rel=1e-3
+        )
+        assert value(props_out.conc_mass_comp["X_h2"]) == pytest.approx(
+            0.3170629, rel=1e-3
+        )
+        assert value(props_out.conc_mass_comp["S_ch4"]) == pytest.approx(
+            0.05497066, rel=1e-3
+        )
+        assert value(m.fs.unit.vapor_outlet.conc_mass_comp[0, "S_ch4"]) == (
+            pytest.approx(1.6216465, rel=1e-3)
+        )
+
+    @pytest.mark.integration
+    def test_inlet_remains_fixed_after_initialization(self):
+        m = build(initialization_method=ADInitializationMethod.healthy_root_auto)
+        m.fs.unit.initialize()
+
+        assert m.fs.unit.inlet.flow_vol[0].fixed
+        assert m.fs.unit.inlet.conc_mass_comp[0, "S_su"].fixed
+        assert m.fs.unit.inlet.cations[0].fixed
+        assert m.fs.unit.inlet.anions[0].fixed
+        assert degrees_of_freedom(m) == 0
 
 
 class TestADScaler:
