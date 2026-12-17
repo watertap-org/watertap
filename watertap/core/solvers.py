@@ -17,7 +17,7 @@ __all__ = [
 from watertap_solvers import get_solver as _watertap_get_solver
 
 # TEMPORARY (pounce_v2_test): the default solver (ipopt-watertap) is replaced by
-# pounce_v2, configured as the "pounce_v2" row of
+# pounce_v2, configured as the "pounce_v2_presolve" row of
 # https://github.com/avdudchenko/pse_nlp_benchmarker
 # Requires: pip install pounce-solver "pyomo-pounce[pyomo-v2]"
 POUNCE_V2_OPTIONS = {
@@ -37,14 +37,14 @@ POUNCE_V2_OPTIONS = {
 }
 POUNCE_V2_WRITER_CONFIG = {
     "scale_model": True,  # NL writer applies scaling_factor suffixes
-    "linear_presolve": False,
+    "linear_presolve": True,
     "skip_trivial_constraints": True,
 }
 
 
 def get_solver(solver=None, options=None):
-    #if solver not in (None, "ipopt-watertap"):
-     #   return _watertap_get_solver(solver, options)
+    # if solver not in (None, "ipopt-watertap"):
+    #   return _watertap_get_solver(solver, options)
 
     import pyomo_pounce  # noqa: F401  (registers "pounce_v2" with the SolverFactory)
     from idaes.core.solvers import get_solver as idaes_get_solver
