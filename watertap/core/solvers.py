@@ -13,6 +13,9 @@
 __all__ = [
     "get_solver",
 ]
+import pyomo_pounce  # noqa: F401  (registers "pounce_v2" with the SolverFactory)
+import pyomo.environ as pyo
+import idaes
 
 from watertap_solvers import get_solver as _watertap_get_solver
 
@@ -43,14 +46,21 @@ POUNCE_V2_WRITER_CONFIG = {
 
 
 def get_solver(solver=None, options=None):
-    # if solver not in (None, "ipopt-watertap"):
-    #   return _watertap_get_solver(solver, options)
+    solver = pyo.SolverFactory("pounce_v2")
+    solver.options.update({**POUNCE_V2_OPTIONS, **(options or {})})
+    solver.config.writer_config.set_value(POUNCE_V2_WRITER_CONFIG)
+    return solver
 
-    import pyomo_pounce  # noqa: F401  (registers "pounce_v2" with the SolverFactory)
-    from idaes.core.solvers import get_solver as idaes_get_solver
 
-    return idaes_get_solver(
-        solver="pounce_v2",
-        solver_options={**POUNCE_V2_OPTIONS, **(options or {})},
-        writer_config=dict(POUNCE_V2_WRITER_CONFIG),
-    )
+# IDAES unit models (Mixer, Separator, ...) call IDAES's own get_solver() inside
+# initialize(), which uses idaes.cfg.default_solver, and some flowsheets pass
+# solver="ipopt-watertap" explicitly. Route both to the pounce_v2 above.
+def _pounce_watertap(**kwds):
+    return get_solver(options=kwds.get("options"))
+
+
+_doc = "pounce_v2 configured for WaterTAP (pounce_v2_test)"
+pyo.SolverFactory.register("pounce-watertap", doc=_doc)(_pounce_watertap)
+pyo.SolverFactory.unregister("ipopt-watertap")
+pyo.SolverFactory.register("ipopt-watertap", doc=_doc)(_pounce_watertap)
+idaes.cfg.default_solver = "pounce-watertap"
