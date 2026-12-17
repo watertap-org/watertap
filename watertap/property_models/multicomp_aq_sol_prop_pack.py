@@ -2694,6 +2694,7 @@ class MCASStateBlockData(StateBlockData):
         # touch this var since it is required for this method
         self.conc_mol_phase_comp
 
+        ion_before_adjust = None
         if solve:
             if adjust_by_ion is not None:
                 ion_before_adjust = state_var["Liq", adjust_by_ion].value
@@ -2745,7 +2746,7 @@ class MCASStateBlockData(StateBlockData):
                             )
                     msg = (
                         f"{adjust_by_ion} adjusted: {state_var}['Liq',{adjust_by_ion}] was adjusted from "
-                        f"{ion_before_adjust} and fixed "  # pylint: disable=used-before-assignment
+                        f"{ion_before_adjust} and fixed "
                         f"to {ion_adjusted}."
                     )
                 else:
