@@ -513,10 +513,11 @@ def plot_LCOW_breakdown(
     # Starting from the bottom:
     # add negative OPEX, then flows, then positive OPEX/CAPEX for each unit
     if lcow_neg < 0:
-        log.info(
-            "Cannot plot relative values with negative LCOW contributions; setting 'relative' to False."
-        )
-        relative = False
+        if relative:
+            log.info(
+                "Cannot plot relative values with negative LCOW contributions; setting 'relative' to False."
+            )
+            relative = False
         d = 1
         # Set bottom to the sum of negative OPEX contributions
         bottom = sum(v / d for v in neg_opex.values() if abs(v) > plot_tol)
@@ -778,13 +779,14 @@ def plot_SEC_breakdown(
     leg_units = list()
 
     if sec_neg < 0:
-        log.info(
-            "Cannot plot relative values with negative SEC contributions; setting 'relative' to False."
-        )
-        relative = False
+        if relative:
+            log.info(
+                "Cannot plot relative values with negative SEC contributions; setting 'relative' to False."
+            )
+            relative = False
         d = 1
         # Set bottom to the sum of negative SEC contributions
-        bottom = sum(v / d for v in neg_sec_comp.values())
+        bottom = sum(v / d for v in neg_sec_comp.values() if abs(v) > plot_tol)
         for u, v in neg_sec_comp.items():
             neg_ec = v / d
             if abs(v) > plot_tol:
