@@ -29,7 +29,7 @@ POUNCE_V2_OPTIONS = {
     "tol": 1e-8,
     "constr_viol_tol": 1e-8,
     "acceptable_constr_viol_tol": 1e-8,
-    "bound_relax_factor": 0.0,
+    "bound_relax_factor": 1e-10,  # Pounce NLP arm needs > 0 (ipopt-watertap uses 0)
     "honor_original_bounds": "no",
     "linear_solver": "feral",
     "max_iter": 3000,
