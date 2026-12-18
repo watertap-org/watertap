@@ -1888,4 +1888,5 @@ if __name__ == "__main__":
         number_of_RO_finite_elements=10,
         RO_1D=False,
         set_default_bounds_on_module_dimensions=True,
+        quick_start=True,
     )
