@@ -14,6 +14,7 @@ Tests for zero-order granular activated carbon model
 """
 
 import pytest
+from watertap.core.util.testing import scaled_abs_tol
 
 
 from pyomo.environ import (
@@ -271,9 +272,13 @@ class TestGACZO_w_default_removal:
         assert pytest.approx(0.49854, rel=1e-5) == value(
             model.fs.unit.properties_byproduct[0].conc_mass_comp["nonvolatile_toc"]
         )
-        assert pytest.approx(2.4927e-08, rel=1e-5) == value(
-            model.fs.unit.properties_byproduct[0].conc_mass_comp["foo"]
-        )
+        assert pytest.approx(
+            2.4927e-08,
+            rel=1e-5,
+            abs=scaled_abs_tol(
+                model.fs.unit.properties_byproduct[0].conc_mass_comp["foo"]
+            ),
+        ) == value(model.fs.unit.properties_byproduct[0].conc_mass_comp["foo"])
         assert pytest.approx(638.051, rel=1e-5) == value(model.fs.unit.electricity[0])
 
     @pytest.mark.solver

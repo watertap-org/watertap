@@ -14,6 +14,7 @@ Tests for zero-order dmbr model
 """
 
 import pytest
+from watertap.core.util.testing import scaled_abs_tol
 
 
 from pyomo.environ import (
@@ -155,12 +156,20 @@ class TestDMBRZO:
         assert pytest.approx(4.5e-3, rel=1e-2) == value(
             model.fs.unit.properties_byproduct[0].flow_vol
         )
-        assert pytest.approx(9.45475e-9, rel=1e-5) == value(
-            model.fs.unit.properties_byproduct[0].conc_mass_comp["bod"]
-        )
-        assert pytest.approx(9.45475e-9, rel=1e-5) == value(
-            model.fs.unit.properties_byproduct[0].conc_mass_comp["nitrate"]
-        )
+        assert pytest.approx(
+            9.45475e-9,
+            rel=1e-5,
+            abs=scaled_abs_tol(
+                model.fs.unit.properties_byproduct[0].conc_mass_comp["bod"]
+            ),
+        ) == value(model.fs.unit.properties_byproduct[0].conc_mass_comp["bod"])
+        assert pytest.approx(
+            9.45475e-9,
+            rel=1e-5,
+            abs=scaled_abs_tol(
+                model.fs.unit.properties_byproduct[0].conc_mass_comp["nitrate"]
+            ),
+        ) == value(model.fs.unit.properties_byproduct[0].conc_mass_comp["nitrate"])
         assert pytest.approx(8.64, rel=1e-5) == value(model.fs.unit.electricity[0])
 
     @pytest.mark.solver

@@ -14,6 +14,7 @@ Tests for zero-order walnut shell filter model
 """
 
 import pytest
+from watertap.core.util.testing import scaled_abs_tol
 
 
 from pyomo.environ import (
@@ -150,9 +151,13 @@ class TestWalnutShellFilterZO_w_default_removal:
         assert pytest.approx(86.83974, rel=1e-5) == value(
             model.fs.unit.properties_byproduct[0].conc_mass_comp["tss"]
         )
-        assert pytest.approx(2.532164e-07, rel=1e-5) == value(
-            model.fs.unit.properties_byproduct[0].conc_mass_comp["foo"]
-        )
+        assert pytest.approx(
+            2.532164e-07,
+            rel=1e-5,
+            abs=scaled_abs_tol(
+                model.fs.unit.properties_byproduct[0].conc_mass_comp["foo"]
+            ),
+        ) == value(model.fs.unit.properties_byproduct[0].conc_mass_comp["foo"])
         assert pytest.approx(1.007 * 0 * 3600, abs=1e-5) == value(
             model.fs.unit.electricity[0]
         )

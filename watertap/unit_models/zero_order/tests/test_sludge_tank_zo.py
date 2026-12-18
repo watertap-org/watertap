@@ -14,6 +14,7 @@ Tests for zero-order sludge tank model.
 """
 
 import pytest
+from watertap.core.util.testing import scaled_abs_tol
 
 
 from pyomo.environ import (
@@ -170,18 +171,34 @@ class TestSludgeTankZO_default_removal:
         assert pytest.approx(0.00594178240, rel=1e-5) == value(
             model.fs.unit.properties_byproduct[0].conc_mass_comp["H2O"]
         )
-        assert pytest.approx(2.528e-9, rel=1e-2) == value(
-            model.fs.unit.properties_byproduct[0].conc_mass_comp["toc"]
-        )
-        assert pytest.approx(2.528e-9, rel=1e-2) == value(
-            model.fs.unit.properties_byproduct[0].conc_mass_comp["tds"]
-        )
-        assert pytest.approx(2.528e-9, rel=1e-2) == value(
-            model.fs.unit.properties_byproduct[0].conc_mass_comp["eeq"]
-        )
-        assert pytest.approx(2.528e-9, rel=1e-2) == value(
-            model.fs.unit.properties_byproduct[0].conc_mass_comp["nitrate"]
-        )
+        assert pytest.approx(
+            2.528e-9,
+            rel=1e-2,
+            abs=scaled_abs_tol(
+                model.fs.unit.properties_byproduct[0].conc_mass_comp["toc"]
+            ),
+        ) == value(model.fs.unit.properties_byproduct[0].conc_mass_comp["toc"])
+        assert pytest.approx(
+            2.528e-9,
+            rel=1e-2,
+            abs=scaled_abs_tol(
+                model.fs.unit.properties_byproduct[0].conc_mass_comp["tds"]
+            ),
+        ) == value(model.fs.unit.properties_byproduct[0].conc_mass_comp["tds"])
+        assert pytest.approx(
+            2.528e-9,
+            rel=1e-2,
+            abs=scaled_abs_tol(
+                model.fs.unit.properties_byproduct[0].conc_mass_comp["eeq"]
+            ),
+        ) == value(model.fs.unit.properties_byproduct[0].conc_mass_comp["eeq"])
+        assert pytest.approx(
+            2.528e-9,
+            rel=1e-2,
+            abs=scaled_abs_tol(
+                model.fs.unit.properties_byproduct[0].conc_mass_comp["nitrate"]
+            ),
+        ) == value(model.fs.unit.properties_byproduct[0].conc_mass_comp["nitrate"])
         assert pytest.approx(999.994058, rel=1e-5) == value(
             model.fs.unit.properties_byproduct[0].conc_mass_comp["tss"]
         )

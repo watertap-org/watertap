@@ -13,8 +13,8 @@
 __all__ = [
     "get_solver",
 ]
-# registers "pounce_v2" with the SolverFactory
-import pyomo_pounce  # pylint: disable=unused-import
+from pyomo_pounce.v2 import LegacyPounceSolver
+from pyomo.contrib.solver.common.util import NoSolutionError
 import pyomo.environ as pyo
 import idaes
 
@@ -46,8 +46,23 @@ POUNCE_V2_WRITER_CONFIG = {
 }
 
 
+class _WaterTAPPounce(LegacyPounceSolver):
+    """pounce_v2 that returns an infeasible result, as ipopt-watertap does, when
+    the NL writer (linear presolve / trivial constraints) proves the model
+    infeasible, instead of raising NoSolutionError."""
+
+    def solve(self, model, *args, **kwds):
+        try:
+            return super().solve(model, *args, **kwds)
+        except NoSolutionError as err:
+            try:
+                return super().solve(model, *args, **{**kwds, "load_solutions": False})
+            except KeyError:  # emptyModel has no legacy status in Pyomo; keep err
+                raise err
+
+
 def get_solver(solver=None, options=None):
-    solver = pyo.SolverFactory("pounce_v2")
+    solver = _WaterTAPPounce()
     solver.options.update({**POUNCE_V2_OPTIONS, **(options or {})})
     solver.config.writer_config.set_value(POUNCE_V2_WRITER_CONFIG)
     return solver
