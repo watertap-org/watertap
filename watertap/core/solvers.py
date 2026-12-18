@@ -13,7 +13,8 @@
 __all__ = [
     "get_solver",
 ]
-import pyomo_pounce  # noqa: F401  (registers "pounce_v2" with the SolverFactory)
+# registers "pounce_v2" with the SolverFactory
+import pyomo_pounce  # pylint: disable=unused-import
 import pyomo.environ as pyo
 import idaes
 
@@ -24,7 +25,7 @@ from watertap_solvers import get_solver as _watertap_get_solver
 # https://github.com/avdudchenko/pse_nlp_benchmarker
 # Requires: pip install pounce-solver "pyomo-pounce[pyomo-v2]"
 POUNCE_V2_OPTIONS = {
-    "nlp_scaling_method": "gradient-based",
+    "nlp_scaling_method": "user-scaling",
     "tol": 1e-8,
     "constr_viol_tol": 1e-8,
     "acceptable_constr_viol_tol": 1e-8,
