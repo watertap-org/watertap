@@ -617,3 +617,73 @@ class TestECCosting(UnitTestHarness):
                     assert pytest.approx(s, rel=1e-3) == value(mv[i])
             else:
                 assert pytest.approx(r, rel=1e-3) == value(mv)
+
+
+class TestECFixes:
+    @pytest.mark.unit
+    def test_detailed_cathode_potential_independent_of_anode_z(self):
+        # Cathodic HER (2 H2O + 2 e- <-> H2 + 2 OH-) always transfers z_c = 2 electrons,
+        # so aluminum (z_a = 3) and iron (z_a = 2) share the same cathode potential.
+        e_cathode = {}
+        for mat in ("aluminum", "iron"):
+            m = ConcreteModel()
+            m.fs = FlowsheetBlock(dynamic=False)
+            m.fs.properties = MCASParameterBlock(
+                solute_list=["TDS"],
+                mw_data={"TDS": 58.44e-3},
+                material_flow_basis=MaterialFlowBasis.mass,
+            )
+            m.fs.unit = ec = Electrocoagulation(
+                property_package=m.fs.properties,
+                electrode_material=mat,
+                overpotential_calculation="detailed",
+            )
+            m.fs.properties.set_default_scaling(
+                "flow_mass_phase_comp", 1e2, index=("Liq", "H2O")
+            )
+            m.fs.properties.set_default_scaling(
+                "flow_mass_phase_comp", 1e5, index=("Liq", "TDS")
+            )
+            set_scaling_factor(ec.electrode_volume, 1e4)
+            set_scaling_factor(ec.reactor_volume, 1e4)
+            set_scaling_factor(ec.floc_basin_vol, 1e4)
+            calculate_scaling_factors(m)
+            ec.properties_in.calculate_state(
+                var_args={
+                    ("flow_vol_phase", ("Liq")): 0.1 * pyunits.liter / pyunits.minute,
+                    ("conc_mass_phase_comp", ("Liq", "TDS")): 0.5
+                    * pyunits.kg
+                    / pyunits.m**3,
+                    ("temperature", None): 300,
+                    ("pressure", None): 101325,
+                },
+                hold_state=True,
+            )
+            ec.electrode_thickness.fix(1 * pyunits.mm)
+            ec.cell_voltage.fix(10)
+            ec.electrode_gap.fix(2 * pyunits.mm)
+            ec.coagulant_dose.fix(87 * pyunits.mg / pyunits.liter)
+            ec.electrolysis_time.fix(1 * pyunits.min)
+            ec.anode_area.fix(38 * pyunits.mm * 240 * pyunits.mm)
+            ec.floc_retention_time.fix(2)
+            ec.tafel_slope_cathode.fix()
+            ec.tafel_slope_anode.fix()
+            ec.initialize()
+            results = solver.solve(m)
+            assert_optimal_termination(results)
+            assert ec.current_density.lb > 0
+            assert ec.coagulant_dose.lb > 0
+            e_cathode[mat] = value(ec.cathode_cell_potential)
+
+        assert e_cathode["aluminum"] == pytest.approx(e_cathode["iron"], abs=1e-9)
+        assert e_cathode["aluminum"] == pytest.approx(-0.656578, abs=1e-5)
+
+    @pytest.mark.unit
+    def test_zero_current_density_safe_and_regression_bounds(self):
+        m = build_ec0()
+        m.fs.unit.current_density.fix(0)
+        m.fs.unit.applied_current.fix(0)
+        assert value(m.fs.unit.eq_anode_area.body) == 0
+
+        m_reg = build_ec2()
+        assert m_reg.fs.unit.current_density.lb > 0

@@ -590,6 +590,7 @@ class ElectrocoagulationData(InitializationMixin, UnitModelBlockData):
             )
 
         if self.config.overpotential_calculation == OverpotentialCalculation.regression:
+            self.current_density.setlb(1e-12)
 
             self.overpotential_k1 = Var(
                 units=pyunits.millivolt,
@@ -615,6 +616,8 @@ class ElectrocoagulationData(InitializationMixin, UnitModelBlockData):
                 )
 
         if self.config.overpotential_calculation == OverpotentialCalculation.detailed:
+            self.current_density.setlb(1e-12)
+            self.coagulant_dose.setlb(1e-12)
 
             @self.Expression(doc="Hydroxide concentration at cathode surface")
             def cathode_conc_mol_hydroxide(b):
@@ -679,7 +682,9 @@ class ElectrocoagulationData(InitializationMixin, UnitModelBlockData):
                 return b.cathode_cell_potential_temp_adj - pyunits.convert(
                     (
                         (Constants.gas_constant * prop_out.temperature)
-                        / (Constants.faraday_constant * b.charge_transfer_number)
+                        / (
+                            Constants.faraday_constant * 2
+                        )  # Alkaline HER: 2 H2O + 2 e- <-> H2 + 2 OH- (z_c = 2)
                     ),
                     to_units=pyunits.volt,
                 ) * log(ccmh_dimensionless**2 * ph2_dimensionless)
@@ -784,8 +789,9 @@ class ElectrocoagulationData(InitializationMixin, UnitModelBlockData):
 
         @self.Constraint(doc="Total anode area required")
         def eq_anode_area(b):
-            return b.anode_area == pyunits.convert(
-                b.applied_current / b.current_density, to_units=pyunits.m**2
+            return (
+                pyunits.convert(b.anode_area * b.current_density, to_units=pyunits.amp)
+                == b.applied_current
             )
 
         @self.Constraint(doc="Cell voltage")

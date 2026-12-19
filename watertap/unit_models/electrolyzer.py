@@ -232,10 +232,10 @@ class ElectrolyzerData(InitializationMixin, UnitModelBlockData):
             )
             if self.config.is_isothermal:
                 control_volume.add_isothermal_assumption()
-                control_volume.add_momentum_balances(
-                    balance_type=self.config.momentum_balance_type,
-                    has_pressure_change=False,
-                )
+            control_volume.add_momentum_balances(
+                balance_type=self.config.momentum_balance_type,
+                has_pressure_change=False,
+            )
         self.anolyte.add_material_balances(
             balance_type=self.config.material_balance_type,
             has_mass_transfer=True,
@@ -333,14 +333,14 @@ class ElectrolyzerData(InitializationMixin, UnitModelBlockData):
             bounds=(0, None),
             domain=NonNegativeReals,
             units=units_meta("length") ** 2,
-            doc="anode area",
+            doc="cathode area",
         )
         self.cathode_current_density = Var(
             initialize=1e4,
             bounds=(0, None),
             domain=NonNegativeReals,
             units=units_meta("current") * units_meta("length") ** -2,
-            doc="anode current density",
+            doc="cathode current density",
         )
         self.cathode_electrochem_potential = Var(
             initialize=1,
@@ -500,13 +500,12 @@ class ElectrolyzerData(InitializationMixin, UnitModelBlockData):
 
         @self.Constraint(
             self.flowsheet().config.time,
-            self.config.property_package.phase_list,
             self.config.property_package.component_list,
             doc="molar generation of species according the anode electrolysis reaction",
         )
-        def eq_custom_reaction_anode(b, t, p, j):
-            return (
-                b.custom_reaction_anode[t, j] == b.electron_flow * b.anode_stoich[p, j]
+        def eq_custom_reaction_anode(b, t, j):
+            return b.custom_reaction_anode[t, j] == b.electron_flow * sum(
+                b.anode_stoich[p, j] for p in b.config.property_package.phase_list
             )
 
         # ---------------------------------------------------------------------
@@ -518,14 +517,12 @@ class ElectrolyzerData(InitializationMixin, UnitModelBlockData):
 
         @self.Constraint(
             self.flowsheet().config.time,
-            self.config.property_package.phase_list,
             self.config.property_package.component_list,
             doc="molar generation of species according the cathode electrolysis reaction",
         )
-        def eq_custom_reaction_cathode(b, t, p, j):
-            return (
-                b.custom_reaction_cathode[t, j]
-                == b.electron_flow * b.cathode_stoich[p, j]
+        def eq_custom_reaction_cathode(b, t, j):
+            return b.custom_reaction_cathode[t, j] == b.electron_flow * sum(
+                b.cathode_stoich[p, j] for p in b.config.property_package.phase_list
             )
 
         # ---------------------------------------------------------------------
@@ -609,27 +606,32 @@ class ElectrolyzerData(InitializationMixin, UnitModelBlockData):
         # ---------------------------------------------------------------------
         # set state_args from inlet state
 
+        # set state_args from each control volume's inlet state when not provided
+        state_args_dict = {}
         for control_volume in [self.anolyte, self.catholyte]:
             if state_args is None:
-                state_args = {}
+                cv_state_args = {}
                 state_dict = control_volume.properties_in[
                     self.flowsheet().config.time.first()
                 ].define_port_members()
 
                 for k in state_dict.keys():
                     if state_dict[k].is_indexed():
-                        state_args[k] = {}
+                        cv_state_args[k] = {}
                         for m in state_dict[k].keys():
-                            state_args[k][m] = state_dict[k][m].value
+                            cv_state_args[k][m] = state_dict[k][m].value
                     else:
-                        state_args[k] = state_dict[k].value
+                        cv_state_args[k] = state_dict[k].value
+                state_args_dict[control_volume] = cv_state_args
+            else:
+                state_args_dict[control_volume] = state_args
 
         # initialize anolyte control volume
         flags_anolyte = self.anolyte.initialize(
             outlvl=outlvl,
             optarg=optarg,
             solver=solver,
-            state_args=state_args,
+            state_args=state_args_dict[self.anolyte],
         )
 
         # initialize catholyte control volume
@@ -637,7 +639,7 @@ class ElectrolyzerData(InitializationMixin, UnitModelBlockData):
             outlvl=outlvl,
             optarg=optarg,
             solver=solver,
-            state_args=state_args,
+            state_args=state_args_dict[self.catholyte],
         )
 
         init_log.info_high("Initialization Step 1 Complete.")
@@ -672,10 +674,10 @@ class ElectrolyzerData(InitializationMixin, UnitModelBlockData):
         # unit model variables
         var_dict["membrane area"] = self.membrane_area
         var_dict["membrane current density"] = self.membrane_current_density
-        var_dict["anode area"] = self.membrane_area
-        var_dict["anode current density"] = self.membrane_current_density
-        var_dict["cathode area"] = self.membrane_area
-        var_dict["cathode current density"] = self.membrane_current_density
+        var_dict["anode area"] = self.anode_area
+        var_dict["anode current density"] = self.anode_current_density
+        var_dict["cathode area"] = self.cathode_area
+        var_dict["cathode current density"] = self.cathode_current_density
         var_dict["DC current supplied"] = self.current
         var_dict["applied voltage"] = self.voltage_cell
         var_dict["ohmic resistance"] = self.resistance

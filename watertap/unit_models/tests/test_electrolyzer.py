@@ -10,10 +10,12 @@
 # "https://github.com/watertap-org/watertap/"
 #################################################################################
 
+from types import SimpleNamespace
+
 import pytest
 import pyomo.environ as pyo
 
-from idaes.core import FlowsheetBlock
+from idaes.core import FlowsheetBlock, EnergyBalanceType
 from watertap.core.solvers import get_solver
 from idaes.core.util.scaling import (
     calculate_scaling_factors,
@@ -207,3 +209,98 @@ class TestElectrolyzer(UnitTestHarness):
             solve=False,
             defined_state=False,
         )
+
+
+class TestElectrolyzerFixes:
+    @pytest.mark.unit
+    def test_non_isothermal_has_momentum_balances(self):
+        m = pyo.ConcreteModel()
+        m.fs = FlowsheetBlock(dynamic=False)
+        m.fs.properties = MCASParameterBlock(
+            solute_list=["NA+", "CL-"],
+            mw_data={"H2O": 0.018015, "NA+": 0.022989, "CL-": 0.03545},
+            charge={"NA+": 1, "CL-": -1},
+            ignore_neutral_charge=True,
+        )
+        m.fs.unit = Electrolyzer(
+            property_package=m.fs.properties,
+            is_isothermal=False,
+            energy_balance_type=EnergyBalanceType.none,
+        )
+        assert hasattr(m.fs.unit.anolyte, "pressure_balance")
+        assert hasattr(m.fs.unit.catholyte, "pressure_balance")
+
+    @pytest.mark.unit
+    def test_multiphase_custom_reaction_constraints(self):
+        m = build()
+        expected_keys = [(0.0, j) for j in m.fs.properties.component_list]
+        assert list(m.fs.unit.eq_custom_reaction_anode.keys()) == expected_keys
+        assert list(m.fs.unit.eq_custom_reaction_cathode.keys()) == expected_keys
+
+        # Evaluate the constraint rules directly across a 2-phase property package
+        fake_blk = SimpleNamespace(
+            config=SimpleNamespace(
+                property_package=SimpleNamespace(phase_list=["Liq", "Vap"])
+            ),
+            electron_flow=2.0,
+            anode_stoich={("Liq", "H2O"): -1.0, ("Vap", "H2O"): 0.5},
+            cathode_stoich={("Liq", "H2O"): -0.25, ("Vap", "H2O"): 0.75},
+            custom_reaction_anode={(0.0, "H2O"): -1.0},
+            custom_reaction_cathode={(0.0, "H2O"): 1.0},
+        )
+        assert m.fs.unit.eq_custom_reaction_anode.rule(fake_blk, (0.0, "H2O")) is True
+        assert m.fs.unit.eq_custom_reaction_cathode.rule(fake_blk, (0.0, "H2O")) is True
+
+    @pytest.mark.unit
+    def test_performance_contents_reports_distinct_electrode_values(self):
+        m = build()
+        m.fs.unit.initialize()
+        solver.solve(m)
+        vars_dict = m.fs.unit._get_performance_contents()["vars"]
+        assert pyo.value(vars_dict["membrane area"]) == pytest.approx(7.5, rel=1e-3)
+        assert pyo.value(vars_dict["membrane current density"]) == pytest.approx(
+            4000.0, rel=1e-3
+        )
+        assert pyo.value(vars_dict["anode area"]) == pytest.approx(10.0, rel=1e-3)
+        assert pyo.value(vars_dict["anode current density"]) == pytest.approx(
+            3000.0, rel=1e-3
+        )
+        assert pyo.value(vars_dict["cathode area"]) == pytest.approx(10.0, rel=1e-3)
+        assert pyo.value(vars_dict["cathode current density"]) == pytest.approx(
+            3000.0, rel=1e-3
+        )
+
+    @pytest.mark.unit
+    def test_initialize_uses_separate_catholyte_state_args(self, monkeypatch):
+        m = build()
+        captured = {}
+        orig_anolyte_init = m.fs.unit.anolyte.initialize
+        orig_catholyte_init = m.fs.unit.catholyte.initialize
+
+        def spy_anolyte(**kwargs):
+            captured["anolyte"] = kwargs.get("state_args")
+            return orig_anolyte_init(**kwargs)
+
+        def spy_catholyte(**kwargs):
+            captured["catholyte"] = kwargs.get("state_args")
+            return orig_catholyte_init(**kwargs)
+
+        monkeypatch.setattr(m.fs.unit.anolyte, "initialize", spy_anolyte)
+        monkeypatch.setattr(m.fs.unit.catholyte, "initialize", spy_catholyte)
+
+        m.fs.unit.initialize()
+        assert captured["anolyte"]["flow_mol_phase_comp"][
+            ("Liq", "NA+")
+        ] == pytest.approx(0.3422)
+        assert captured["anolyte"]["flow_mol_phase_comp"][
+            ("Liq", "CL-")
+        ] == pytest.approx(0.3422)
+        assert captured["catholyte"]["flow_mol_phase_comp"][
+            ("Liq", "NA+")
+        ] == pytest.approx(1.288)
+        assert captured["catholyte"]["flow_mol_phase_comp"][
+            ("Liq", "CL-")
+        ] == pytest.approx(0.0)
+        assert captured["catholyte"]["flow_mol_phase_comp"][
+            ("Liq", "OH-")
+        ] == pytest.approx(1.288)
