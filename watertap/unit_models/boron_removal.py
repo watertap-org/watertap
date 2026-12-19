@@ -756,7 +756,8 @@ class BoronRemovalData(InitializationMixin, UnitModelBlockData):
         for t in self.flowsheet().config.time:
             # Naive guess (pH = 7)
             self.conc_mol_H[t].set_value(1e-4)
-            self.conc_mol_OH[t].set_value(10**-14 * 1000 / self.conc_mol_H[t].value)
+            # Kw = 10**-14 (mol/L)**2 = 10**-14 * 1000**2 (mol/m**3)**2
+            self.conc_mol_OH[t].set_value(10**-14 * 1000**2 / self.conc_mol_H[t].value)
             TB = value(
                 self.control_volume.properties_in[t].conc_mol_phase_comp[
                     "Liq", self.boron_name_id
@@ -787,18 +788,19 @@ class BoronRemovalData(InitializationMixin, UnitModelBlockData):
 
         # Rescale internal variables
         for t in self.flowsheet().config.time:
-            iscale.set_scaling_factor(
-                self.conc_mol_OH[t], max(100 / self.conc_mol_OH[t].value, 100)
-            )
-            iscale.set_scaling_factor(
-                self.conc_mol_H[t], max(100 / self.conc_mol_H[t].value, 100)
-            )
-            iscale.set_scaling_factor(
-                self.conc_mol_Boron[t], max(100 / self.conc_mol_Boron[t].value, 100)
-            )
-            iscale.set_scaling_factor(
-                self.conc_mol_Borate[t], max(100 / self.conc_mol_Borate[t].value, 100)
-            )
+            for var in (
+                self.conc_mol_OH[t],
+                self.conc_mol_H[t],
+                self.conc_mol_Boron[t],
+                self.conc_mol_Borate[t],
+            ):
+                var_val = value(var)
+                sf = (
+                    max(100 / var_val, 100)
+                    if (var_val is not None and var_val > 0)
+                    else 100
+                )
+                iscale.set_scaling_factor(var, sf)
 
     def outlet_pH(self, time=0):
         return -log10(self.conc_mol_H[time] / (1000 * (pyunits.mol / pyunits.m**3)))
@@ -831,183 +833,197 @@ class BoronRemovalData(InitializationMixin, UnitModelBlockData):
                 and not name in prop_in.define_state_vars()
             ):
                 if is_indexed == False:
-                    if func == None and prop_in.is_property_constructed(name):
-                        prop_out.component(name).set_value(
-                            value(prop_in.component(name))
-                        )
-                    else:
-                        prop_out.component(name).set_value(func(obj))
-                        if prop_in.is_property_constructed(name):
-                            prop_in.component(name).set_value(func(obj))
+                    if prop_out.component(name).is_fixed() == False:
+                        if func == None and prop_in.is_property_constructed(name):
+                            prop_out.component(name).set_value(
+                                value(prop_in.component(name))
+                            )
+                        elif func is not None:
+                            prop_out.component(name).set_value(func(obj))
                 else:
                     for ind in prop_out.component(name):
-                        if func == None and prop_in.is_property_constructed(name):
-                            prop_out.component(name)[ind] = value(
-                                prop_in.component(name)[ind]
-                            )
-                        else:
-                            prop_out.component(name)[ind] = func(obj, ind)
-                            if prop_in.is_property_constructed(name):
-                                prop_in.component(name)[ind] = func(obj, ind)
+                        if prop_out.component(name)[ind].is_fixed() == False:
+                            if func == None and prop_in.is_property_constructed(name):
+                                prop_out.component(name)[ind] = value(
+                                    prop_in.component(name)[ind]
+                                )
+                            elif func is not None:
+                                prop_out.component(name)[ind] = func(obj, ind)
 
-        t0 = self.flowsheet().time.first()
         for t in self.control_volume.properties_in:
+            prop_in = self.control_volume.properties_in[t]
+            prop_out = self.control_volume.properties_out[t]
+            state_vars = prop_in.define_state_vars()
+            has_mol = "flow_mol_phase_comp" in state_vars
+            has_mass = "flow_mass_phase_comp" in state_vars
             # Should check 'define_state_vars' to see if user has provided
             #   state vars that are outside of the checks in this function
-            if (
-                "flow_mol_phase_comp"
-                not in self.control_volume.properties_in[t].define_state_vars()
-                and "flow_mass_phase_comp"
-                not in self.control_volume.properties_in[t].define_state_vars()
-            ):
+            if not has_mol and not has_mass:
                 raise ConfigurationError(
                     "BoronRemoval unit model requires "
                     "either a 'flow_mol_phase_comp' or 'flow_mass_phase_comp' "
                     "state variable basis to apply the 'propogate_initial_state' method"
                 )
 
+            def _get_mol_flow(p_in, ind):
+                if has_mol:
+                    return value(p_in.flow_mol_phase_comp[ind])
+                return value(p_in.flow_mass_phase_comp[ind]) / value(
+                    p_in.mw_comp[ind[1]]
+                )
+
+            def _get_mass_flow(p_in, ind):
+                if has_mass:
+                    return value(p_in.flow_mass_phase_comp[ind])
+                return value(p_in.flow_mol_phase_comp[ind]) * value(
+                    p_in.mw_comp[ind[1]]
+                )
+
             _propogation_helper(
                 "pressure",
-                self.control_volume.properties_in[t],
-                self.control_volume.properties_out[t],
+                prop_in,
+                prop_out,
                 is_indexed=False,
             )
 
             _propogation_helper(
                 "temperature",
-                self.control_volume.properties_in[t],
-                self.control_volume.properties_out[t],
+                prop_in,
+                prop_out,
                 is_indexed=False,
             )
 
+            def _flow_mol_calc(self, ind, p_in=prop_in):
+                return _get_mol_flow(p_in, ind)
+
             _propogation_helper(
                 "flow_mol_phase_comp",
-                self.control_volume.properties_in[t],
-                self.control_volume.properties_out[t],
+                prop_in,
+                prop_out,
                 is_indexed=True,
+                func=None if has_mol else _flow_mol_calc,
+                obj=self,
             )
 
-            def _flow_vol_calc(self, no_index):
-                sum = 0
-                for ind in self.control_volume.properties_in[t].flow_mol_phase_comp:
-                    sum += self.control_volume.properties_in[t].flow_mol_phase_comp[ind]
-                approx_dens = pyunits.convert(
-                    55000 * pyunits.mol / pyunits.m**3,
-                    to_units=units_meta("amount") * units_meta("length") ** -3,
-                )
-                return sum / approx_dens
+            def _flow_vol_calc(self, phase, p_in=prop_in):
+                if has_mol:
+                    total_flow = sum(
+                        _get_mol_flow(p_in, (phase, j))
+                        for j in self.config.property_package.component_list
+                    )
+                    approx_dens = pyunits.convert_value(
+                        55000,
+                        from_units=pyunits.mol / pyunits.m**3,
+                        to_units=units_meta("amount") * units_meta("length") ** -3,
+                    )
+                else:
+                    total_flow = sum(
+                        _get_mass_flow(p_in, (phase, j))
+                        for j in self.config.property_package.component_list
+                    )
+                    approx_dens = pyunits.convert_value(
+                        1000,
+                        from_units=pyunits.kg / pyunits.m**3,
+                        to_units=units_meta("mass") * units_meta("length") ** -3,
+                    )
+                return total_flow / approx_dens
 
             _propogation_helper(
                 "flow_vol_phase",
-                self.control_volume.properties_in[t],
-                self.control_volume.properties_out[t],
+                prop_in,
+                prop_out,
                 is_indexed=True,
                 func=_flow_vol_calc,
                 obj=self,
             )
 
-            def _flow_mass_calc(self, ind):
-                return value(
-                    self.control_volume.properties_in[t0].flow_mol_phase_comp[ind]
-                    * self.control_volume.properties_in[t0].mw_comp[ind[1]]
-                )
+            def _flow_mass_calc(self, ind, p_in=prop_in):
+                return _get_mass_flow(p_in, ind)
 
             _propogation_helper(
                 "flow_mass_phase_comp",
-                self.control_volume.properties_in[t],
-                self.control_volume.properties_out[t],
+                prop_in,
+                prop_out,
                 is_indexed=True,
-                func=_flow_mass_calc,
+                func=None if has_mass else _flow_mass_calc,
                 obj=self,
             )
 
-            def _mole_frac_calc(self, ind):
-                return value(
-                    self.control_volume.properties_in[t0].flow_mol_phase_comp[ind]
-                    / sum(
-                        self.control_volume.properties_in[t0].flow_mol_phase_comp[
-                            ind[0], j
-                        ]
-                        for j in self.config.property_package.component_list
-                    )
+            def _mole_frac_calc(self, ind, p_in=prop_in):
+                total = sum(
+                    _get_mol_flow(p_in, (ind[0], j))
+                    for j in self.config.property_package.component_list
                 )
+                return _get_mol_flow(p_in, ind) / total if total > 0 else 0.0
 
             _propogation_helper(
                 "mole_frac_phase_comp",
-                self.control_volume.properties_in[t],
-                self.control_volume.properties_out[t],
+                prop_in,
+                prop_out,
                 is_indexed=True,
                 func=_mole_frac_calc,
                 obj=self,
             )
 
-            def _mass_frac_calc(self, ind):
-                return value(
-                    self.control_volume.properties_in[t0].flow_mol_phase_comp[ind]
-                    * self.control_volume.properties_in[t0].mw_comp[ind[1]]
-                    / sum(
-                        self.control_volume.properties_in[t0].flow_mol_phase_comp[
-                            ind[0], j
-                        ]
-                        * self.control_volume.properties_in[t0].mw_comp[j]
-                        for j in self.config.property_package.component_list
-                    )
+            def _mass_frac_calc(self, ind, p_in=prop_in):
+                total = sum(
+                    _get_mass_flow(p_in, (ind[0], j))
+                    for j in self.config.property_package.component_list
                 )
+                return _get_mass_flow(p_in, ind) / total if total > 0 else 0.0
 
             _propogation_helper(
                 "mass_frac_phase_comp",
-                self.control_volume.properties_in[t],
-                self.control_volume.properties_out[t],
+                prop_in,
+                prop_out,
                 is_indexed=True,
                 func=_mass_frac_calc,
                 obj=self,
             )
 
-            def _conc_mol_calc(self, ind):
-                approx_dens = pyunits.convert(
-                    55000 * pyunits.mol / pyunits.m**3,
+            def _conc_mol_calc(self, ind, p_in=prop_in):
+                approx_dens = pyunits.convert_value(
+                    55000,
+                    from_units=pyunits.mol / pyunits.m**3,
                     to_units=units_meta("amount") * units_meta("length") ** -3,
                 )
-                return approx_dens * value(
-                    self.control_volume.properties_in[t0].flow_mol_phase_comp[ind]
-                    / sum(
-                        self.control_volume.properties_in[t0].flow_mol_phase_comp[
-                            ind[0], j
-                        ]
-                        for j in self.config.property_package.component_list
-                    )
+                total = sum(
+                    _get_mol_flow(p_in, (ind[0], j))
+                    for j in self.config.property_package.component_list
+                )
+                return (
+                    approx_dens * _get_mol_flow(p_in, ind) / total if total > 0 else 0.0
                 )
 
             _propogation_helper(
                 "conc_mol_phase_comp",
-                self.control_volume.properties_in[t],
-                self.control_volume.properties_out[t],
+                prop_in,
+                prop_out,
                 is_indexed=True,
                 func=_conc_mol_calc,
                 obj=self,
             )
 
-            def _conc_mass_calc(self, ind):
-                approx_dens = pyunits.convert(
-                    1000 * pyunits.kg / pyunits.m**3,
+            def _conc_mass_calc(self, ind, p_in=prop_in):
+                approx_dens = pyunits.convert_value(
+                    1000,
+                    from_units=pyunits.kg / pyunits.m**3,
                     to_units=units_meta("mass") * units_meta("length") ** -3,
                 )
-                return approx_dens * value(
-                    self.control_volume.properties_in[t0].flow_mol_phase_comp[ind]
-                    * self.control_volume.properties_in[t0].mw_comp[ind[1]]
-                    / sum(
-                        self.control_volume.properties_in[t0].flow_mol_phase_comp[
-                            ind[0], j
-                        ]
-                        * self.control_volume.properties_in[t0].mw_comp[j]
-                        for j in self.config.property_package.component_list
-                    )
+                total = sum(
+                    _get_mass_flow(p_in, (ind[0], j))
+                    for j in self.config.property_package.component_list
+                )
+                return (
+                    approx_dens * _get_mass_flow(p_in, ind) / total
+                    if total > 0
+                    else 0.0
                 )
 
             _propogation_helper(
                 "conc_mass_phase_comp",
-                self.control_volume.properties_in[t],
-                self.control_volume.properties_out[t],
+                prop_in,
+                prop_out,
                 is_indexed=True,
                 func=_conc_mass_calc,
                 obj=self,
