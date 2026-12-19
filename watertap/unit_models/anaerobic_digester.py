@@ -69,6 +69,7 @@ from idaes.core.util.tables import create_stream_table_dataframe
 from idaes.core.scaling import CustomScalerBase, ConstraintScalingScheme
 
 from watertap.costing.unit_models.anaerobic_digester import cost_anaerobic_digester
+from watertap.unit_models.anaerobic_digester_initializer import find_steady_states
 
 __author__ = "Alejandro Garciadiego, Andrew Lee, Xinhong Liu, Marcus Holly"
 
@@ -1158,6 +1159,7 @@ see reaction package for documentation.}""",
         outlvl=idaeslog.NOTSET,
         solver=None,
         optarg=None,
+        find_methane_producing_state=False,
     ):
         """
         Initialization routine for anaerobic digester unit model.
@@ -1176,6 +1178,14 @@ see reaction package for documentation.}""",
                      default solver options)
             solver : str indicating which solver to use during
                      initialization (default = None, use default IDAES solver)
+            find_methane_producing_state : if True, search for multiple steady
+                states and keep the stable one with the highest methane
+                production. The steady-state equations also have washout
+                (and soured) solutions, and the standard routine ends on
+                whichever is closest to the initial guess. See
+                watertap.unit_models.anaerobic_digester_initializer; the roots
+                found are stored in ``self.steady_state_roots``
+                (default = False).
 
         Returns:
             None
@@ -1260,10 +1270,6 @@ see reaction package for documentation.}""",
             "Initialization Step 3 {}.".format(idaeslog.condition(results))
         )
 
-        # ---------------------------------------------------------------------
-        # Release states
-        self.liquid_phase.release_state(flags, outlvl)
-
         self.liquid_phase.reactions[0.0].pKW.unfix()
         self.liquid_phase.reactions[0.0].pK_a_co2.unfix()
         self.liquid_phase.reactions[0.0].pK_a_IN.unfix()
@@ -1276,6 +1282,16 @@ see reaction package for documentation.}""",
         self.CO2_Henrys_law.activate()
         self.Ch4_Henrys_law.activate()
         self.H2_Henrys_law.activate()
+
+        # ---------------------------------------------------------------------
+        # Search for multiple steady states and keep the best stable one
+        if find_methane_producing_state and check_optimal_termination(results):
+            find_steady_states(self, solver=solverobj, outlvl=outlvl)
+            init_log.info_high("Initialization Step 4 Complete.")
+
+        # ---------------------------------------------------------------------
+        # Release states
+        self.liquid_phase.release_state(flags, outlvl)
 
         if not check_optimal_termination(results):
             raise InitializationError(
