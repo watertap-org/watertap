@@ -41,8 +41,12 @@ from idaes.core.util.model_statistics import (
 )
 from watertap.core.solvers import get_solver
 from idaes.core.util.testing import initialization_tester
+from idaes.core.util.exceptions import ConfigurationError, InitializationError
 from idaes.core.util.scaling import (
     calculate_scaling_factors,
+    get_constraint_transform_applied_scaling_factor,
+    get_scaling_factor,
+    set_scaling_factor,
     unscaled_variables_generator,
     unscaled_constraints_generator,
     badly_scaled_var_generator,
@@ -806,3 +810,172 @@ class TestPressureExchanger_with_ion_prop_pack:
     @pytest.mark.unit
     def test_report(self, unit_frame):
         unit_frame.fs.unit.report()
+
+
+class TestPressureExchanger_regression:
+    @staticmethod
+    def _build_basic_px(
+        *,
+        has_leakage=False,
+        has_mixing=False,
+        pressure_exchange_calculation=PressureExchangeType.efficiency,
+        time_set=None,
+    ):
+        m = ConcreteModel()
+        if time_set is None:
+            m.fs = FlowsheetBlock(dynamic=False)
+        else:
+            m.fs = FlowsheetBlock(dynamic=False, time_set=time_set)
+        m.fs.properties = props.SeawaterParameterBlock()
+        m.fs.unit = PressureExchanger(
+            property_package=m.fs.properties,
+            has_leakage=has_leakage,
+            has_mixing=has_mixing,
+            pressure_exchange_calculation=pressure_exchange_calculation,
+        )
+        t0 = m.fs.config.time.first()
+        u = m.fs.unit
+        u.feed_side.properties_in[t0].flow_mass_phase_comp["Liq", "H2O"].fix(0.9877)
+        u.feed_side.properties_in[t0].flow_mass_phase_comp["Liq", "TDS"].fix(0.03582)
+        u.feed_side.properties_in[t0].pressure.fix(101325)
+        u.feed_side.properties_in[t0].temperature.fix(298.15)
+        u.brine_side.properties_in[t0].flow_mass_phase_comp["Liq", "H2O"].fix(0.9767)
+        u.brine_side.properties_in[t0].flow_mass_phase_comp["Liq", "TDS"].fix(0.07352)
+        u.brine_side.properties_in[t0].pressure.fix(50e5)
+        u.brine_side.properties_in[t0].temperature.fix(298.15)
+        if pressure_exchange_calculation is PressureExchangeType.efficiency:
+            u.efficiency_pressure_exchanger[t0].fix(0.95)
+        else:
+            u.high_pressure_difference[t0].fix(0.8e5)
+            u.low_pressure_difference[t0].fix(0.4e5)
+        if has_leakage:
+            u.leakage_vol[t0].fix(0.01)
+        if has_mixing:
+            u.mixing_vol[t0].fix(0.035)
+        return m, t0
+
+    @pytest.mark.component
+    def test_init_zero_brine_flow_raises_config_error(self, monkeypatch):
+        m, t0 = self._build_basic_px()
+        u = m.fs.unit
+        # Stub brine inlet initialize so the zero-flow guard is reached even though
+        # SeawaterParameterBlock itself divides by zero when all flows are 0.
+        orig_init = u.brine_side.properties_in.initialize
+        orig_release = u.brine_side.properties_in.release_state
+
+        def _fake_init(*args, **kwargs):
+            u.brine_side.properties_in[t0].flow_vol.set_value(0.0)
+            return None
+
+        def _fake_release(flags):
+            return None
+
+        monkeypatch.setattr(u.brine_side.properties_in, "initialize", _fake_init)
+        monkeypatch.setattr(u.brine_side.properties_in, "release_state", _fake_release)
+        calculate_scaling_factors(m)
+        with pytest.raises(ConfigurationError, match="0\\.0,"):
+            u.initialize()
+        assert u.eq_equal_flow_vol.active
+        assert u.feed_side.properties_in[t0].flow_mass_phase_comp["Liq", "H2O"].fixed
+        assert orig_init is not None and orig_release is not None
+
+    @pytest.mark.component
+    def test_init_unequal_flow_reports_inlet_flow(self):
+        m, t0 = self._build_basic_px()
+        u = m.fs.unit
+        u.brine_side.properties_in[t0].flow_mass_phase_comp["Liq", "H2O"].fix(0.5)
+        u.brine_side.properties_in[t0].flow_mass_phase_comp["Liq", "TDS"].fix(0.03)
+        brine_in_q = value(u.brine_side.properties_in[t0].flow_vol)
+        calculate_scaling_factors(m)
+        with pytest.raises(ConfigurationError) as exc_info:
+            u.initialize()
+        msg = str(exc_info.value)
+        assert f"{brine_in_q}" in msg
+        assert u.eq_equal_flow_vol.active
+
+    @pytest.mark.component
+    def test_init_hpd_nonzero_low_pressure_difference(self):
+        m, t0 = self._build_basic_px(
+            pressure_exchange_calculation=PressureExchangeType.high_pressure_difference
+        )
+        u = m.fs.unit
+        calculate_scaling_factors(m)
+        u.initialize()
+        assert pytest.approx(101325 + 0.4e5, rel=1e-6) == value(
+            u.brine_side.properties_out[t0].pressure
+        )
+        assert pytest.approx(50e5 - 0.8e5, rel=1e-6) == value(
+            u.feed_side.properties_out[t0].pressure
+        )
+        assert u.eq_equal_flow_vol.active
+
+    @pytest.mark.component
+    def test_init_failure_restores_eq_equal_flow_vol(self):
+        m, t0 = self._build_basic_px(
+            pressure_exchange_calculation=PressureExchangeType.high_pressure_difference
+        )
+        u = m.fs.unit
+        # Make HPD larger than inlet pressure delta to trigger initialization failure
+        u.high_pressure_difference[t0].fix(100e5)
+        calculate_scaling_factors(m)
+        with pytest.raises(InitializationError):
+            u.initialize()
+        assert u.eq_equal_flow_vol.active
+
+    @pytest.mark.component
+    def test_init_non_zero_initial_time_point(self):
+        m, t0 = self._build_basic_px(
+            pressure_exchange_calculation=PressureExchangeType.high_pressure_difference,
+            time_set=[1.0],
+        )
+        assert t0 == 1.0
+        u = m.fs.unit
+        calculate_scaling_factors(m)
+        assert get_scaling_factor(u.feed_side.work[t0]) is not None
+        assert get_scaling_factor(u.brine_side.work[t0]) is not None
+        u.initialize()
+        assert pytest.approx(101325 + 0.4e5, rel=1e-6) == value(
+            u.brine_side.properties_out[t0].pressure
+        )
+
+    @pytest.mark.unit
+    def test_eq_mass_transfer_term_scaling_uses_single_min_sf(self):
+        m, t0 = self._build_basic_px(has_leakage=True, has_mixing=True)
+        u = m.fs.unit
+        set_scaling_factor(u.brine_side.mass_transfer_term[t0, "Liq", "TDS"], 10.0)
+        set_scaling_factor(u.feed_side.mass_transfer_term[t0, "Liq", "TDS"], 1000.0)
+        calculate_scaling_factors(m)
+        applied = get_constraint_transform_applied_scaling_factor(
+            u.eq_mass_transfer_term[t0, "Liq", "TDS"]
+        )
+        assert applied == 10.0
+
+    @pytest.mark.component
+    def test_has_leakage_without_mixing_conserves_mass_and_volume(self):
+        m, t0 = self._build_basic_px(has_leakage=True, has_mixing=False)
+        u = m.fs.unit
+        u.brine_side.properties_in[t0].flow_mass_phase_comp["Liq", "H2O"].unfix()
+        u.brine_side.properties_in[t0].flow_mass_phase_comp["Liq", "H2O"].set_value(
+            0.9868
+        )
+        # Ensure brine outlet volumetric flow property is built before solving
+        _ = u.brine_side.properties_out[t0].flow_vol_phase["Liq"]
+        calculate_scaling_factors(m)
+        u.initialize()
+        results = solver.solve(m)
+        assert results.solver.termination_condition == TerminationCondition.optimal
+        for j in m.fs.properties.component_list:
+            m_in = value(
+                u.feed_side.properties_in[t0].flow_mass_phase_comp["Liq", j]
+                + u.brine_side.properties_in[t0].flow_mass_phase_comp["Liq", j]
+            )
+            m_out = value(
+                u.feed_side.properties_out[t0].flow_mass_phase_comp["Liq", j]
+                + u.brine_side.properties_out[t0].flow_mass_phase_comp["Liq", j]
+            )
+            assert pytest.approx(m_in, rel=1e-8) == m_out
+        q_f_out = value(u.feed_side.properties_out[t0].flow_vol_phase["Liq"])
+        q_b_in = value(u.brine_side.properties_in[t0].flow_vol_phase["Liq"])
+        q_b_out = value(u.brine_side.properties_out[t0].flow_vol_phase["Liq"])
+        assert pytest.approx(0.99 * q_b_in, rel=1e-8) == q_f_out
+        assert pytest.approx(q_b_in, rel=1e-8) == q_b_out

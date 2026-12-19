@@ -10,6 +10,8 @@
 # "https://github.com/watertap-org/watertap/"
 #################################################################################
 
+import math
+
 # Import Pyomo libraries
 from pyomo.environ import (
     NonNegativeReals,
@@ -414,12 +416,16 @@ class Ultraviolet0DData(InitializationMixin, UnitModelBlockData):
             units=units_meta("mass")
             * units_meta("length") ** -1
             * units_meta("time") ** -2,
-            doc="Electricity efficiency per log order reduction (EE/O)",
+            doc=(
+                "Electricity efficiency per log order reduction (EE/O); "
+                "divided by lamp_efficiency in eq_electricity_demand_phase_comp "
+                "(set lamp_efficiency=1 if providing wall-plug EE/O)."
+            ),
         )
 
         self.lamp_efficiency = Var(
             initialize=0.3,
-            bounds=(0, 1),
+            bounds=(1e-6, 1),
             domain=NonNegativeReals,
             units=pyunits.dimensionless,
             doc="Lamp efficiency",
@@ -471,10 +477,10 @@ class Ultraviolet0DData(InitializationMixin, UnitModelBlockData):
         if self.config.uv_dose_type == UVDoseType.calculated:
             self.UVT = Var(
                 initialize=0.9,
-                bounds=(0, 1),
+                bounds=(1e-6, 1 - 1e-6),
                 domain=NonNegativeReals,
                 units=pyunits.dimensionless,
-                doc="UV transmittance.",
+                doc="UV transmittance (bounded strictly within (0, 1) to avoid log10(0) and 0**0 singularities).",
             )
             self.A_coeff = Var(
                 initialize=2.15138,
@@ -520,12 +526,16 @@ class Ultraviolet0DData(InitializationMixin, UnitModelBlockData):
             )
 
             @self.Constraint(
-                doc="Constraint for UV dose based on lamp power and UV transmittance",
+                doc=(
+                    "Constraint for UV dose based on lamp power, UV transmittance, "
+                    "and volumetric flow rate normalized to MGD"
+                ),
             )
             def eq_uv_dose_detail(b):
+                t0 = b.flowsheet().time.first()
                 Qr = pyunits.convert(
                     pyunits.convert(
-                        b.control_volume.properties_in[0].flow_vol,
+                        b.control_volume.properties_in[t0].flow_vol,
                         to_units=pyunits.gal / pyunits.day,
                     )
                     / (1000000 * pyunits.gal / pyunits.day),
@@ -647,15 +657,11 @@ class Ultraviolet0DData(InitializationMixin, UnitModelBlockData):
             return b.electricity_demand_phase_comp[t, p, j] == (
                 b.electrical_efficiency_phase_comp[t, p, j]
                 * prop_in.flow_vol
-                * log10(
-                    1
-                    / exp(
-                        pyunits.convert(
-                            -b.uv_dose * b.inactivation_rate[p, j],
-                            to_units=pyunits.dimensionless,
-                        )
-                    )
+                * pyunits.convert(
+                    b.uv_dose * b.inactivation_rate[p, j],
+                    to_units=pyunits.dimensionless,
                 )
+                / math.log(10)
                 / b.lamp_efficiency
             )
 
@@ -872,54 +878,45 @@ class Ultraviolet0DData(InitializationMixin, UnitModelBlockData):
             sf = iscale.get_scaling_factor(self.uv_dose, default=1e-3, warning=True)
             iscale.set_scaling_factor(self.uv_dose, sf)
 
-        if iscale.get_scaling_factor(self.inactivation_rate) is None:
-            sf = iscale.get_scaling_factor(
-                self.inactivation_rate, default=1e4, warning=True
-            )
-            iscale.set_scaling_factor(self.inactivation_rate, sf)
+        for ind, v in self.inactivation_rate.items():
+            if iscale.get_scaling_factor(v) is None:
+                sf = iscale.get_scaling_factor(v, default=1e4, warning=True)
+                iscale.set_scaling_factor(v, sf)
 
-        if iscale.get_scaling_factor(self.rate_constant) is None:
-            sf = iscale.get_scaling_factor(
-                self.rate_constant, default=1e3, warning=True
-            )
-            iscale.set_scaling_factor(self.rate_constant, sf)
+        for ind, v in self.rate_constant.items():
+            if iscale.get_scaling_factor(v) is None:
+                sf = iscale.get_scaling_factor(v, default=1e3, warning=True)
+                iscale.set_scaling_factor(v, sf)
 
-        if iscale.get_scaling_factor(self.electrical_efficiency_phase_comp) is None:
-            sf = iscale.get_scaling_factor(
-                self.electrical_efficiency_phase_comp, default=1e-5, warning=True
-            )
-            iscale.set_scaling_factor(self.electrical_efficiency_phase_comp, sf)
+        for ind, v in self.electrical_efficiency_phase_comp.items():
+            if iscale.get_scaling_factor(v) is None:
+                sf = iscale.get_scaling_factor(v, default=1e-5, warning=True)
+                iscale.set_scaling_factor(v, sf)
 
         if hasattr(self, "photolysis_rate_constant"):
-            if iscale.get_scaling_factor(self.photolysis_rate_constant) is None:
-                sf = iscale.get_scaling_factor(
-                    self.photolysis_rate_constant, default=1e3, warning=True
-                )
-            iscale.set_scaling_factor(self.photolysis_rate_constant, sf)
+            for ind, v in self.photolysis_rate_constant.items():
+                if iscale.get_scaling_factor(v) is None:
+                    sf = iscale.get_scaling_factor(v, default=1e3, warning=True)
+                    iscale.set_scaling_factor(v, sf)
 
         if hasattr(self, "reaction_rate_constant"):
-            if iscale.get_scaling_factor(self.reaction_rate_constant) is None:
-                sf = iscale.get_scaling_factor(
-                    self.reaction_rate_constant, default=1e3, warning=True
-                )
-            iscale.set_scaling_factor(self.reaction_rate_constant, sf)
+            for ind, v in self.reaction_rate_constant.items():
+                if iscale.get_scaling_factor(v) is None:
+                    sf = iscale.get_scaling_factor(v, default=1e3, warning=True)
+                    iscale.set_scaling_factor(v, sf)
 
         if hasattr(self, "second_order_reaction_rate_constant"):
-            if (
-                iscale.get_scaling_factor(self.second_order_reaction_rate_constant)
-                is None
-            ):
-                sf = iscale.get_scaling_factor(
-                    self.second_order_reaction_rate_constant, default=1e-8, warning=True
-                )
-            iscale.set_scaling_factor(self.second_order_reaction_rate_constant, sf)
+            for ind, v in self.second_order_reaction_rate_constant.items():
+                if iscale.get_scaling_factor(v) is None:
+                    sf = iscale.get_scaling_factor(v, default=1e-8, warning=True)
+                    iscale.set_scaling_factor(v, sf)
 
         if hasattr(self, "hydrogen_peroxide_conc"):
             if iscale.get_scaling_factor(self.hydrogen_peroxide_conc) is None:
                 sf = iscale.get_scaling_factor(
                     self.hydrogen_peroxide_conc, default=1e13, warning=True
                 )
-            iscale.set_scaling_factor(self.hydrogen_peroxide_conc, sf)
+                iscale.set_scaling_factor(self.hydrogen_peroxide_conc, sf)
 
         # these variables do not typically require user input,
         # will not override if the user does provide the scaling factor
@@ -954,15 +951,16 @@ class Ultraviolet0DData(InitializationMixin, UnitModelBlockData):
             if iscale.get_scaling_factor(self.num_of_banks) is None:
                 iscale.set_scaling_factor(self.num_of_banks, 1)
 
+        t0 = self.flowsheet().config.time.first()
         if iscale.get_scaling_factor(self.reactor_volume) is None:
             sf = iscale.get_scaling_factor(
-                self.control_volume.properties_in[0].flow_vol
+                self.control_volume.properties_in[t0].flow_vol
             ) * iscale.get_scaling_factor(self.exposure_time)
             iscale.set_scaling_factor(self.reactor_volume, sf)
 
         if iscale.get_scaling_factor(self.dens_solvent) is None:
             sf = iscale.get_scaling_factor(
-                self.control_volume.properties_in[0].dens_mass_phase["Liq"]
+                self.control_volume.properties_in[t0].dens_mass_phase["Liq"]
             )
             iscale.set_scaling_factor(self.dens_solvent, sf)
 
@@ -971,14 +969,13 @@ class Ultraviolet0DData(InitializationMixin, UnitModelBlockData):
 
         for (t, p, j), v in self.electricity_demand_phase_comp.items():
             if iscale.get_scaling_factor(v) is None:
-                removal = -iscale.get_scaling_factor(
-                    self.uv_dose
-                ) * iscale.get_scaling_factor(self.inactivation_rate[p, j])
+                sf_dose = iscale.get_scaling_factor(self.uv_dose)
+                sf_inact = iscale.get_scaling_factor(self.inactivation_rate[p, j])
                 sf = (
                     iscale.get_scaling_factor(
                         self.electrical_efficiency_phase_comp[t, p, j]
                     )
-                    * (1 / log10(1 / exp(removal)))
+                    * (math.log(10) * sf_dose * sf_inact)
                     * iscale.get_scaling_factor(
                         self.control_volume.properties_in[t].flow_vol
                     )
@@ -1019,12 +1016,23 @@ class Ultraviolet0DData(InitializationMixin, UnitModelBlockData):
                 iscale.set_scaling_factor(v, sf)
 
         # TODO: update IDAES control volume to scale mass_transfer and enthalpy_transfer
-        for ind, v in self.control_volume.mass_transfer_term.items():
-            t, p, j = ind
-            if iscale.get_scaling_factor(v) is None:
+        for (t, p, j), v in self.control_volume.mass_transfer_term.items():
+            sf = iscale.get_scaling_factor(v)
+            if sf is None:
                 sf = iscale.get_scaling_factor(
-                    self.control_volume.mass_transfer_term[t, p, j]
+                    self.control_volume.properties_in[t].get_material_flow_terms(p, j)
                 )
+                if sf is not None:
+                    iscale.set_scaling_factor(v, sf)
+            if (
+                sf is not None
+                and hasattr(self.control_volume, "material_balances")
+                and (t, j) in self.control_volume.material_balances
+                and iscale.get_constraint_transform_applied_scaling_factor(
+                    self.control_volume.material_balances[t, j]
+                )
+                is None
+            ):
                 iscale.constraint_scaling_transform(
                     self.control_volume.material_balances[t, j], sf
                 )
@@ -1044,7 +1052,7 @@ class Ultraviolet0DData(InitializationMixin, UnitModelBlockData):
             iscale.constraint_scaling_transform(c, sf)
 
         for ind, c in self.eq_rate_constant.items():
-            if iscale.get_scaling_factor(self.rate_constant) is None:
+            if iscale.get_scaling_factor(self.rate_constant[ind]) is None:
                 sf = iscale.get_scaling_factor(
                     self.uv_intensity
                 ) * iscale.get_scaling_factor(self.inactivation_rate[ind])
@@ -1053,7 +1061,7 @@ class Ultraviolet0DData(InitializationMixin, UnitModelBlockData):
             iscale.constraint_scaling_transform(c, sf)
 
         for ind, c in self.eq_overall_rate_constant.items():
-            if iscale.get_scaling_factor(self.rate_constant) is None:
+            if iscale.get_scaling_factor(self.rate_constant[ind]) is None:
                 sf = iscale.get_scaling_factor(
                     self.photolysis_rate_constant[ind]
                 ) + iscale.get_scaling_factor(self.reaction_rate_constant[ind])
@@ -1098,8 +1106,8 @@ class Ultraviolet0DData(InitializationMixin, UnitModelBlockData):
                 iscale.constraint_scaling_transform(c, sf)
 
         if hasattr(self, "eq_reaction_rate_constant"):
-            for c in self.eq_reaction_rate_constant.values():
-                sf = iscale.get_scaling_factor(self.reaction_rate_constant)
+            for ind, c in self.eq_reaction_rate_constant.items():
+                sf = iscale.get_scaling_factor(self.reaction_rate_constant[ind])
                 iscale.constraint_scaling_transform(c, sf)
 
     @property
