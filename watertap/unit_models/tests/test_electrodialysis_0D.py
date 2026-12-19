@@ -1168,19 +1168,19 @@ class Test_ED_MembNonohm_On_NDL_On_ConstV:
         ) == pytest.approx(0.2365, rel=5e-3)
         assert value(
             m.fs.unit.outlet_diluate.flow_mol_phase_comp[0, "Liq", "Na_+"]
-        ) == pytest.approx(5.630e-04, rel=5e-3)
+        ) == pytest.approx(5.576e-04, rel=5e-3)
         assert value(
             m.fs.unit.outlet_diluate.flow_mol_phase_comp[0, "Liq", "Cl_-"]
-        ) == pytest.approx(5.630e-04, rel=5e-3)
+        ) == pytest.approx(5.576e-04, rel=5e-3)
         assert value(
             m.fs.unit.outlet_concentrate.flow_mol_phase_comp[0, "Liq", "H2O"]
         ) == pytest.approx(0.2435, rel=5e-3)
         assert value(
             m.fs.unit.outlet_concentrate.flow_mol_phase_comp[0, "Liq", "Na_+"]
-        ) == pytest.approx(9.130e-4, rel=5e-3)
+        ) == pytest.approx(9.184e-4, rel=5e-3)
         assert value(
             m.fs.unit.outlet_concentrate.flow_mol_phase_comp[0, "Liq", "Cl_-"]
-        ) == pytest.approx(9.130e-4, rel=5e-3)
+        ) == pytest.approx(9.184e-4, rel=5e-3)
 
     @pytest.mark.component
     def test_performance_contents(self, EDcell):
@@ -1189,15 +1189,15 @@ class Test_ED_MembNonohm_On_NDL_On_ConstV:
         assert "vars" in perform_dict
         assert value(
             perform_dict["vars"]["Total electrical power consumption"]
-        ) == pytest.approx(1.4223, rel=5e-3)
+        ) == pytest.approx(1.4338, rel=5e-3)
         assert value(
             perform_dict["vars"]["Specific electrical power consumption"]
-        ) == pytest.approx(0.0921, rel=5e-3)
+        ) == pytest.approx(0.0929, rel=5e-3)
         assert value(
             perform_dict["vars"]["Current efficiency for deionzation"]
-        ) == pytest.approx(0.5936, rel=5e-3)
+        ) == pytest.approx(0.6069, rel=5e-3)
         assert value(perform_dict["vars"]["Water recovery by mass"]) == pytest.approx(
-            0.49265, rel=5e-3
+            0.49263, rel=5e-3
         )
 
 
@@ -1391,22 +1391,22 @@ class Test_ED_MembNonohm_On_NDL_On_ConstC:
 
         assert value(
             m.fs.unit.outlet_diluate.flow_mol_phase_comp[0, "Liq", "H2O"]
-        ) == pytest.approx(0.2300, rel=5e-3)
+        ) == pytest.approx(0.2301, rel=5e-3)
         assert value(
             m.fs.unit.outlet_diluate.flow_mol_phase_comp[0, "Liq", "Na_+"]
-        ) == pytest.approx(2.725e-04, rel=5e-3)
+        ) == pytest.approx(2.351e-04, rel=5e-3)
         assert value(
             m.fs.unit.outlet_diluate.flow_mol_phase_comp[0, "Liq", "Cl_-"]
-        ) == pytest.approx(2.725e-04, rel=5e-3)
+        ) == pytest.approx(2.351e-04, rel=5e-3)
         assert value(
             m.fs.unit.outlet_concentrate.flow_mol_phase_comp[0, "Liq", "H2O"]
-        ) == pytest.approx(0.2500, rel=5e-3)
+        ) == pytest.approx(0.2499, rel=5e-3)
         assert value(
             m.fs.unit.outlet_concentrate.flow_mol_phase_comp[0, "Liq", "Na_+"]
-        ) == pytest.approx(1.2035e-3, rel=5e-3)
+        ) == pytest.approx(1.2409e-3, rel=5e-3)
         assert value(
             m.fs.unit.outlet_concentrate.flow_mol_phase_comp[0, "Liq", "Cl_-"]
-        ) == pytest.approx(1.2035e-3, rel=5e-3)
+        ) == pytest.approx(1.2409e-3, rel=5e-3)
 
     @pytest.mark.component
     def test_performance_contents(self, EDcell):
@@ -1415,15 +1415,15 @@ class Test_ED_MembNonohm_On_NDL_On_ConstC:
         assert "vars" in perform_dict
         assert value(
             perform_dict["vars"]["Total electrical power consumption"]
-        ) == pytest.approx(12.202, rel=5e-3)
+        ) == pytest.approx(12.282, rel=5e-3)
         assert value(
             perform_dict["vars"]["Specific electrical power consumption"]
-        ) == pytest.approx(0.8157, rel=5e-3)
+        ) == pytest.approx(0.8209, rel=5e-3)
         assert value(
             perform_dict["vars"]["Current efficiency for deionzation"]
-        ) == pytest.approx(0.5614, rel=5e-3)
+        ) == pytest.approx(0.6066, rel=5e-3)
         assert value(perform_dict["vars"]["Water recovery by mass"]) == pytest.approx(
-            0.4791, rel=5e-3
+            0.4794, rel=5e-3
         )
 
 
@@ -1912,7 +1912,7 @@ class Test_Limiting_Current_Density_Method:
         results = solver.solve(ed_m[0])
         assert_optimal_termination(results)
         assert value(ed_m[0].fs.unit.current_dens_lim_ioa[0]) == pytest.approx(
-            444.002,
+            442.166,
             rel=1e-3,
         )
         # Test ed_m1
@@ -1922,7 +1922,7 @@ class Test_Limiting_Current_Density_Method:
         results = solver.solve(ed_m[1])
         assert_optimal_termination(results)
         assert value(ed_m[1].fs.unit.current_dens_lim_ioa[0]) == pytest.approx(
-            353.041, rel=1e-3
+            351.467, rel=1e-3
         )
         # Test ed_m2
         iscale.calculate_scaling_factors(ed_m[2])
@@ -1932,5 +1932,208 @@ class Test_Limiting_Current_Density_Method:
         results = solver.solve(ed_m[2])
         assert_optimal_termination(results)
         assert value(ed_m[2].fs.unit.current_dens_lim_ioa[0]) == pytest.approx(
-            281.100, rel=1e-3
+            279.812, rel=1e-3
         )
+
+
+class Test_ED0D_Regressions:
+    def _build_and_fix(
+        self,
+        *,
+        divalent=False,
+        c_conc_mult=1.0,
+        mem_diff=1.8e-10,
+        time_set=None,
+        lcd=LimitingCurrentDensityMethod.InitialValue,
+        pdrop=False,
+    ):
+        m = ConcreteModel()
+        m.fs = (
+            FlowsheetBlock(dynamic=False, time_set=time_set)
+            if time_set is not None
+            else FlowsheetBlock(dynamic=False)
+        )
+        t0 = m.fs.time.first()
+        if divalent:
+            ion_dict = {
+                "solute_list": ["Ca_2+", "Cl_-"],
+                "mw_data": {"H2O": 18e-3, "Ca_2+": 40.08e-3, "Cl_-": 35.5e-3},
+                "elec_mobility_data": {
+                    ("Liq", "Ca_2+"): 6.17e-8,
+                    ("Liq", "Cl_-"): 7.92e-8,
+                },
+                "charge": {"Ca_2+": 2, "Cl_-": -1},
+                "diffusivity_data": {
+                    ("Liq", "Ca_2+"): 0.79e-9,
+                    ("Liq", "Cl_-"): 2.03e-9,
+                },
+            }
+            cat = "Ca_2+"
+            cat_flow = 3.69e-4
+        else:
+            ion_dict = {
+                "solute_list": ["Na_+", "Cl_-"],
+                "mw_data": {"H2O": 18e-3, "Na_+": 23e-3, "Cl_-": 35.5e-3},
+                "elec_mobility_data": {
+                    ("Liq", "Na_+"): 5.19e-8,
+                    ("Liq", "Cl_-"): 7.92e-8,
+                },
+                "charge": {"Na_+": 1, "Cl_-": -1},
+                "diffusivity_data": {
+                    ("Liq", "Na_+"): 1.33e-9,
+                    ("Liq", "Cl_-"): 2.03e-9,
+                },
+            }
+            cat = "Na_+"
+            cat_flow = 7.38e-4
+        m.fs.properties = MCASParameterBlock(**ion_dict)
+        kwargs = dict(
+            property_package=m.fs.properties,
+            operation_mode=ElectricalOperationMode.Constant_Voltage,
+            has_nonohmic_potential_membrane=True,
+            has_Nernst_diffusion_layer=True,
+            limiting_current_density_method=lcd,
+            limiting_current_density_data=500,
+        )
+        if pdrop:
+            kwargs.update(
+                has_pressure_change=True,
+                pressure_drop_method=PressureDropMethod.Darcy_Weisbach,
+                friction_factor_method=FrictionFactorMethod.Gurreri,
+            )
+        m.fs.unit = Electrodialysis0D(**kwargs)
+        u = m.fs.unit
+        u.water_trans_number_membrane["cem"].fix(5.8)
+        u.water_trans_number_membrane["aem"].fix(4.3)
+        u.water_permeability_membrane["cem"].fix(2.16e-14)
+        u.water_permeability_membrane["aem"].fix(1.75e-14)
+        u.voltage.fix(2.0 if c_conc_mult > 1 else 0.5)
+        u.electrodes_resistance.fix(0)
+        u.cell_pair_num.fix(10)
+        u.current_utilization.fix(1)
+        u.channel_height.fix(5e-4)
+        u.membrane_areal_resistance["cem"].fix(1.89e-4)
+        u.membrane_areal_resistance["aem"].fix(1.77e-4)
+        u.cell_width.fix(0.1)
+        u.cell_length.fix(0.79)
+        u.membrane_thickness["aem"].fix(1.3e-4)
+        u.membrane_thickness["cem"].fix(1.3e-4)
+        u.solute_diffusivity_membrane["cem", cat].fix(mem_diff)
+        u.solute_diffusivity_membrane["aem", cat].fix(mem_diff * 0.7)
+        u.solute_diffusivity_membrane["cem", "Cl_-"].fix(mem_diff)
+        u.solute_diffusivity_membrane["aem", "Cl_-"].fix(mem_diff * 0.7)
+        u.ion_trans_number_membrane["cem", cat].fix(1)
+        u.ion_trans_number_membrane["aem", cat].fix(0)
+        u.ion_trans_number_membrane["cem", "Cl_-"].fix(0)
+        u.ion_trans_number_membrane["aem", "Cl_-"].fix(1)
+        u.spacer_porosity.fix(0.83 if pdrop else 1)
+        if lcd == LimitingCurrentDensityMethod.Theoretical or pdrop:
+            u.diffus_mass.fix(1.13e-9 if divalent else 1.6e-9)
+        u.inlet_diluate.pressure.fix(201035 if pdrop else 101325)
+        u.inlet_diluate.temperature.fix(298.15)
+        u.inlet_diluate.flow_mol_phase_comp[t0, "Liq", "H2O"].fix(2.40e-1)
+        u.inlet_diluate.flow_mol_phase_comp[t0, "Liq", cat].fix(cat_flow)
+        u.inlet_diluate.flow_mol_phase_comp[t0, "Liq", "Cl_-"].fix(7.38e-4)
+        u.inlet_concentrate.pressure.fix(201035 if pdrop else 101325)
+        u.inlet_concentrate.temperature.fix(298.15)
+        u.inlet_concentrate.flow_mol_phase_comp[t0, "Liq", "H2O"].fix(2.40e-1)
+        u.inlet_concentrate.flow_mol_phase_comp[t0, "Liq", cat].fix(
+            cat_flow * c_conc_mult
+        )
+        u.inlet_concentrate.flow_mol_phase_comp[t0, "Liq", "Cl_-"].fix(
+            7.38e-4 * c_conc_mult
+        )
+        m.fs.properties.set_default_scaling(
+            "flow_mol_phase_comp", 1e1, index=("Liq", "H2O")
+        )
+        m.fs.properties.set_default_scaling(
+            "flow_mol_phase_comp", 1e3, index=("Liq", cat)
+        )
+        m.fs.properties.set_default_scaling(
+            "flow_mol_phase_comp", 1e3, index=("Liq", "Cl_-")
+        )
+        iscale.set_scaling_factor(u.cell_width, 10)
+        iscale.set_scaling_factor(u.cell_length, 10)
+        iscale.set_scaling_factor(u.cell_pair_num, 0.1)
+        iscale.calculate_scaling_factors(m.fs)
+        return m, t0
+
+    @pytest.mark.component
+    def test_concentrate_polarization_and_dl_thickness_10x(self):
+        m, t0 = self._build_and_fix(c_conc_mult=10.0, mem_diff=1.8e-12)
+        u = m.fs.unit
+        u.initialize()
+        results = solver.solve(m)
+        assert_optimal_termination(results)
+        dl_c_cem = value(u.dl_thickness_ioa["cem", "cathode_left", t0])
+        dl_d_cem = value(u.dl_thickness_ioa["cem", "anode_right", t0])
+        dl_d_aem = value(u.dl_thickness_ioa["aem", "cathode_left", t0])
+        dl_c_aem = value(u.dl_thickness_ioa["aem", "anode_right", t0])
+        assert dl_c_cem == pytest.approx(dl_d_cem, rel=1e-6)
+        assert dl_c_aem == pytest.approx(dl_d_aem, rel=1e-6)
+        assert dl_c_cem + dl_c_aem < value(u.channel_height)
+        c_b_c = 0.5 * value(
+            u.concentrate.properties_in[t0].conc_mol_phase_comp["Liq", "Na_+"]
+            + u.concentrate.properties_out[t0].conc_mol_phase_comp["Liq", "Na_+"]
+        )
+        c_b_d = 0.5 * value(
+            u.diluate.properties_in[t0].conc_mol_phase_comp["Liq", "Na_+"]
+            + u.diluate.properties_out[t0].conc_mol_phase_comp["Liq", "Na_+"]
+        )
+        dc_c = value(u.conc_mem_surf_mol_ioa["cem", "cathode_left", t0, "Na_+"]) - c_b_c
+        dc_d = c_b_d - value(u.conc_mem_surf_mol_ioa["cem", "anode_right", t0, "Na_+"])
+        assert dc_c == pytest.approx(dc_d, rel=1e-6)
+
+    @pytest.mark.component
+    def test_divalent_theoretical_ilim_and_dl_thickness(self):
+        from idaes.core.util.constants import Constants
+
+        m, t0 = self._build_and_fix(
+            divalent=True, lcd=LimitingCurrentDensityMethod.Theoretical
+        )
+        u = m.fs.unit
+        u.initialize()
+        results = solver.solve(m)
+        assert_optimal_termination(results)
+        dh = value(u.hydraulic_diameter)
+        sh = value(u.N_Sh)
+        c_avg = 0.5 * value(
+            u.diluate.properties_in[t0].conc_mol_phase_comp["Liq", "Ca_2+"]
+            + u.diluate.properties_out[t0].conc_mol_phase_comp["Liq", "Ca_2+"]
+        )
+        t_ca = value(u.diluate.properties_in[t0].trans_num_phase_comp["Liq", "Ca_2+"])
+        expected_ilim = (
+            sh
+            * value(Constants.faraday_constant)
+            * value(u.diffus_mass)
+            / dh
+            * (2 * c_avg)
+            / (1.0 - t_ca)
+        )
+        assert value(u.current_dens_lim_ioa[t0]) == pytest.approx(
+            expected_ilim, rel=1e-5
+        )
+        d_ca = value(u.diluate.properties_in[t0].diffus_phase_comp["Liq", "Ca_2+"])
+        d_cl = value(u.diluate.properties_in[t0].diffus_phase_comp["Liq", "Cl_-"])
+        d_harm = 2.0 / (1.0 / d_ca + 1.0 / d_cl)
+        expected_dl = (dh / sh) * (d_harm / value(u.diffus_mass))
+        assert value(u.dl_thickness_ioa["cem", "anode_right", t0]) == pytest.approx(
+            expected_dl, rel=1e-5
+        )
+        assert value(u.dl_thickness_ioa["cem", "cathode_left", t0]) == pytest.approx(
+            expected_dl, rel=1e-5
+        )
+
+    @pytest.mark.component
+    def test_nonzero_time_set_with_pressure_drop(self):
+        m, t0 = self._build_and_fix(
+            time_set=[5.0],
+            lcd=LimitingCurrentDensityMethod.Theoretical,
+            pdrop=True,
+        )
+        u = m.fs.unit
+        u.initialize()
+        results = solver.solve(m)
+        assert_optimal_termination(results)
+        assert value(u.N_Re) > 0
+        assert value(u.pressure_drop_total[t0]) > 0

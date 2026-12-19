@@ -584,11 +584,12 @@ class Electrodialysis0DData(InitializationMixin, UnitModelBlockData):
             has_pressure_change=self.config.has_pressure_change,
         )
         # den_mass and visc_d in diluate and concentrate channels are the same
+        t0 = self.flowsheet().time.first()
         add_object_reference(
-            self, "dens_mass", self.diluate.properties_in[0].dens_mass_phase["Liq"]
+            self, "dens_mass", self.diluate.properties_in[t0].dens_mass_phase["Liq"]
         )
         add_object_reference(
-            self, "visc_d", self.diluate.properties_in[0].visc_d_phase["Liq"]
+            self, "visc_d", self.diluate.properties_in[t0].visc_d_phase["Liq"]
         )
         # Build control volume for the concentrate channel
         self.concentrate = ControlVolume0DBlock(
@@ -674,8 +675,8 @@ class Electrodialysis0DData(InitializationMixin, UnitModelBlockData):
             return self.velocity_diluate[
                 t
             ] * self.cell_width * self.channel_height * self.spacer_porosity * self.cell_pair_num == 0.5 * (
-                self.diluate.properties_in[0].flow_vol_phase["Liq"]
-                + self.diluate.properties_out[0].flow_vol_phase["Liq"]
+                self.diluate.properties_in[t].flow_vol_phase["Liq"]
+                + self.diluate.properties_out[t].flow_vol_phase["Liq"]
             )
 
         @self.Constraint(
@@ -686,8 +687,8 @@ class Electrodialysis0DData(InitializationMixin, UnitModelBlockData):
             return self.velocity_concentrate[
                 t
             ] * self.cell_width * self.channel_height * self.spacer_porosity * self.cell_pair_num == 0.5 * (
-                self.concentrate.properties_in[0].flow_vol_phase["Liq"]
-                + self.concentrate.properties_out[0].flow_vol_phase["Liq"]
+                self.concentrate.properties_in[t].flow_vol_phase["Liq"]
+                + self.concentrate.properties_out[t].flow_vol_phase["Liq"]
             )
 
         @self.Constraint(
@@ -882,7 +883,21 @@ class Electrodialysis0DData(InitializationMixin, UnitModelBlockData):
                             1
                             + self.current[t]
                             * (self.cell_width * self.cell_length) ** -1
-                            / self.current_dens_lim_ioa[t]
+                            / (
+                                self.current_dens_lim_ioa[t]
+                                * sum(
+                                    self.concentrate.properties_in[
+                                        t
+                                    ].conc_mol_phase_comp[p, k]
+                                    for k in self.cation_set
+                                )
+                                / sum(
+                                    self.diluate.properties_in[t].conc_mol_phase_comp[
+                                        p, k
+                                    ]
+                                    for k in self.cation_set
+                                )
+                            )
                         )
                         - self.diluate.properties_in[t].pressure_osm_phase[p]
                         * (
@@ -955,7 +970,21 @@ class Electrodialysis0DData(InitializationMixin, UnitModelBlockData):
                             1
                             + self.current[t]
                             * (self.cell_width * self.cell_length) ** -1
-                            / self.current_dens_lim_ioa[t]
+                            / (
+                                self.current_dens_lim_ioa[t]
+                                * sum(
+                                    self.concentrate.properties_out[
+                                        t
+                                    ].conc_mol_phase_comp[p, k]
+                                    for k in self.cation_set
+                                )
+                                / sum(
+                                    self.diluate.properties_out[t].conc_mol_phase_comp[
+                                        p, k
+                                    ]
+                                    for k in self.cation_set
+                                )
+                            )
                         )
                         - self.diluate.properties_out[t].pressure_osm_phase[p]
                         * (
@@ -1254,8 +1283,7 @@ class Electrodialysis0DData(InitializationMixin, UnitModelBlockData):
                     )
                     ** -1
                     * sum(
-                        self.config.property_package.charge_comp[j]
-                        * 0.5
+                        0.5
                         * (
                             self.diluate.properties_in[t].conc_mol_phase_comp["Liq", j]
                             + self.diluate.properties_out[t].conc_mol_phase_comp[
@@ -1317,7 +1345,25 @@ class Electrodialysis0DData(InitializationMixin, UnitModelBlockData):
                     1
                     + self.current[t]
                     * (self.cell_width * self.cell_length) ** -1
-                    / self.current_dens_lim_ioa[t]
+                    / (
+                        self.current_dens_lim_ioa[t]
+                        * sum(
+                            self.concentrate.properties_in[t].conc_mol_phase_comp[
+                                "Liq", k
+                            ]
+                            + self.concentrate.properties_out[t].conc_mol_phase_comp[
+                                "Liq", k
+                            ]
+                            for k in self.cation_set
+                        )
+                        / sum(
+                            self.diluate.properties_in[t].conc_mol_phase_comp["Liq", k]
+                            + self.diluate.properties_out[t].conc_mol_phase_comp[
+                                "Liq", k
+                            ]
+                            for k in self.cation_set
+                        )
+                    )
                 )
             else:
                 return self.conc_mem_surf_mol_ioa[mem, side, t, j] / (
@@ -1646,15 +1692,11 @@ class Electrodialysis0DData(InitializationMixin, UnitModelBlockData):
                     * 0.5
                     * (
                         sum(
-                            self.concentrate.properties_in[t].conc_mol_phase_comp[
-                                "Liq", j
-                            ]
+                            self.diluate.properties_in[t].conc_mol_phase_comp["Liq", j]
                             for j in self.cation_set
                         )
                         + sum(
-                            self.concentrate.properties_out[t].conc_mol_phase_comp[
-                                "Liq", j
-                            ]
+                            self.diluate.properties_out[t].conc_mol_phase_comp["Liq", j]
                             for j in self.cation_set
                         )
                     )
@@ -1764,15 +1806,11 @@ class Electrodialysis0DData(InitializationMixin, UnitModelBlockData):
                     * 0.5
                     * (
                         sum(
-                            self.concentrate.properties_in[t].conc_mol_phase_comp[
-                                "Liq", j
-                            ]
+                            self.diluate.properties_in[t].conc_mol_phase_comp["Liq", j]
                             for j in self.cation_set
                         )
                         + sum(
-                            self.concentrate.properties_out[t].conc_mol_phase_comp[
-                                "Liq", j
-                            ]
+                            self.diluate.properties_out[t].conc_mol_phase_comp["Liq", j]
                             for j in self.cation_set
                         )
                     )
@@ -1857,7 +1895,7 @@ class Electrodialysis0DData(InitializationMixin, UnitModelBlockData):
             return (
                 self.N_Re
                 == self.dens_mass
-                * self.velocity_diluate[0]
+                * self.velocity_diluate[self.flowsheet().time.first()]
                 * self.hydraulic_diameter
                 * self.visc_d**-1
             )
@@ -1914,7 +1952,7 @@ class Electrodialysis0DData(InitializationMixin, UnitModelBlockData):
                     self.pressure_drop_total[t]
                     == self.dens_mass
                     * self.friction_factor
-                    * self.velocity_diluate[0] ** 2
+                    * self.velocity_diluate[t] ** 2
                     * 0.5
                     * self.hydraulic_diameter**-1
                     * self.cell_length
@@ -1987,26 +2025,33 @@ class Electrodialysis0DData(InitializationMixin, UnitModelBlockData):
 
         # Set the outlet has the same intial condition of the inlet.
         for k in self.keys():
-            for j in self[k].config.property_package.component_list:
-                self[k].diluate.properties_out[0].flow_mol_phase_comp["Liq", j] = value(
-                    self[k].diluate.properties_in[0].flow_mol_phase_comp["Liq", j]
-                )
-                self[k].concentrate.properties_out[0].flow_mol_phase_comp["Liq", j] = (
-                    value(
+            for t in self[k].flowsheet().time:
+                for j in self[k].config.property_package.component_list:
+                    self[k].diluate.properties_out[t].flow_mol_phase_comp["Liq", j] = (
+                        value(
+                            self[k]
+                            .diluate.properties_in[t]
+                            .flow_mol_phase_comp["Liq", j]
+                        )
+                    )
+                    self[k].concentrate.properties_out[t].flow_mol_phase_comp[
+                        "Liq", j
+                    ] = value(
                         self[k]
-                        .concentrate.properties_in[0]
+                        .concentrate.properties_in[t]
                         .flow_mol_phase_comp["Liq", j]
                     )
-                )
-        if hasattr(self[k], "conc_mem_surf_mol_ioa"):
-            for mem in self[k].membrane_set:
-                for side in self[k].electrode_side:
-                    for j in self[k].ion_set:
-                        self[k].conc_mem_surf_mol_ioa[mem, side, 0, j].set_value(
-                            self[k]
-                            .concentrate.properties_in[0]
-                            .conc_mol_phase_comp["Liq", j]
-                        )
+                if hasattr(self[k], "conc_mem_surf_mol_ioa"):
+                    for mem in self[k].membrane_set:
+                        for side in self[k].electrode_side:
+                            for j in self[k].ion_set:
+                                self[k].conc_mem_surf_mol_ioa[
+                                    mem, side, t, j
+                                ].set_value(
+                                    self[k]
+                                    .concentrate.properties_in[t]
+                                    .conc_mol_phase_comp["Liq", j]
+                                )
         # Initialize diluate block
         flags_diluate = self.diluate.initialize(
             outlvl=outlvl,
@@ -2219,13 +2264,14 @@ class Electrodialysis0DData(InitializationMixin, UnitModelBlockData):
                     * 298.15**-1
                 )
                 iscale.set_scaling_factor(self.potential_nonohm_dl_ioa, sf)
+        t0 = self.flowsheet().time.first()
         if hasattr(self, "potential_ohm_dl_ioa"):
             if iscale.get_scaling_factor(self.potential_ohm_dl_ioa) is None:
                 sf = (
                     96485**-1
                     * sum(
                         iscale.get_scaling_factor(
-                            self.diluate.properties_in[0].diffus_phase_comp["Liq", j]
+                            self.diluate.properties_in[t0].diffus_phase_comp["Liq", j]
                         )
                         ** -2
                         for j in self.ion_set
@@ -2241,7 +2287,7 @@ class Electrodialysis0DData(InitializationMixin, UnitModelBlockData):
                         96485**-1
                         * sum(
                             iscale.get_scaling_factor(
-                                self.diluate.properties_in[0].diffus_phase_comp[
+                                self.diluate.properties_in[ind[2]].diffus_phase_comp[
                                     "Liq", j
                                 ]
                             )
@@ -2276,7 +2322,7 @@ class Electrodialysis0DData(InitializationMixin, UnitModelBlockData):
         ):
             sf = (
                 iscale.get_scaling_factor(self.dens_mass)
-                * iscale.get_scaling_factor(self.velocity_diluate[0])
+                * iscale.get_scaling_factor(self.velocity_diluate[t0])
                 * iscale.get_scaling_factor(self.hydraulic_diameter)
                 * iscale.get_scaling_factor(self.visc_d) ** -1
             )
@@ -2323,7 +2369,7 @@ class Electrodialysis0DData(InitializationMixin, UnitModelBlockData):
                 sf = (
                     iscale.get_scaling_factor(self.dens_mass)
                     * iscale.get_scaling_factor(self.friction_factor)
-                    * iscale.get_scaling_factor(self.velocity_diluate[0]) ** 2
+                    * iscale.get_scaling_factor(self.velocity_diluate[t0]) ** 2
                     * 2
                     * iscale.get_scaling_factor(self.hydraulic_diameter) ** -1
                 )
@@ -2338,7 +2384,7 @@ class Electrodialysis0DData(InitializationMixin, UnitModelBlockData):
                 sf = (
                     iscale.get_scaling_factor(self.dens_mass)
                     * iscale.get_scaling_factor(self.friction_factor)
-                    * iscale.get_scaling_factor(self.velocity_diluate[0]) ** 2
+                    * iscale.get_scaling_factor(self.velocity_diluate[t0]) ** 2
                     * 2
                     * iscale.get_scaling_factor(self.hydraulic_diameter) ** -1
                     * iscale.get_scaling_factor(self.cell_length)
@@ -2359,7 +2405,7 @@ class Electrodialysis0DData(InitializationMixin, UnitModelBlockData):
                 ):
                     sf = 25**-1 * sum(
                         iscale.get_scaling_factor(
-                            self.diluate.properties_in[0].conc_mol_phase_comp["Liq", j]
+                            self.diluate.properties_in[t0].conc_mol_phase_comp["Liq", j]
                         )
                         ** 2
                         for j in self.cation_set
@@ -2376,7 +2422,7 @@ class Electrodialysis0DData(InitializationMixin, UnitModelBlockData):
                         * 96485**-1
                         * sum(
                             iscale.get_scaling_factor(
-                                self.diluate.properties_in[0].conc_mol_phase_comp[
+                                self.diluate.properties_in[t0].conc_mol_phase_comp[
                                     "Liq", j
                                 ]
                             )
