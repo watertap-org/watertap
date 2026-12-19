@@ -18,6 +18,7 @@ from watertap.property_models.seawater_prop_pack import SeawaterParameterBlock
 from watertap.unit_models.coag_floc_model import CoagulationFlocculation
 from pyomo.environ import (
     ConcreteModel,
+    assert_optimal_termination,
     value,
     units as pyunits,
 )
@@ -339,3 +340,85 @@ class TestCoagFlocErrorLog:
         with pytest.raises(ConfigurationError, match=re.escape(error_msg)):
             m.fs.properties = SeawaterParameterBlock()
             m.fs.unit = CoagulationFlocculation(property_package=m.fs.properties)
+
+
+class TestCoagFlocFixes:
+    @pytest.mark.unit
+    def test_paddle_tip_speed_power_and_default_speed(self):
+        m_default = ConcreteModel()
+        m_default.fs = FlowsheetBlock(dynamic=False)
+        m_default.fs.properties = CoagulationParameterBlock()
+        m_default.fs.unit = CoagulationFlocculation(
+            property_package=m_default.fs.properties
+        )
+        assert value(m_default.fs.unit.paddle_rotational_speed[0]) == pytest.approx(
+            0.03
+        )
+
+        m = build()
+        m.fs.unit.initialize()
+        results = solver.solve(m)
+        assert_optimal_termination(results)
+
+        u = m.fs.unit
+        # single_paddle_length L = 4 m (radius), n = 0.03 rev/s -> v_tip = 2 * pi * L * n
+        assert value(u.floc_wheel_speed[0]) == pytest.approx(0.753982, rel=1e-5)
+        # Exact blade integral over r in [0, L]: 0.125 * C_D * A * rho * (f * v_tip)^3
+        rho = value(u.control_volume.properties_out[0].dens_mass_phase["Liq"])
+        area = 0.5 * 4 * 4 * 4
+        expected_kw = 0.125 * 1.5 * area * rho * (0.7 * 0.75398223686) ** 3 / 1000
+        assert value(u.flocculation_power[0]) == pytest.approx(expected_kw, rel=1e-5)
+        assert value(u.total_power[0]) == pytest.approx(
+            value(u.flocculation_power[0]) + value(u.rapid_mixing_power[0]), rel=1e-6
+        )
+
+    @pytest.mark.unit
+    def test_scaling_multitime_and_scale_invariance(self):
+        # Verify mass_frac_phase_comp scaling stays dimensionless across 1000x flow scale
+        m = ConcreteModel()
+        m.fs = FlowsheetBlock(dynamic=False)
+        m.fs.properties = CoagulationParameterBlock()
+        m.fs.properties.set_default_scaling(
+            "flow_mass_phase_comp", 1e-3, index=("Liq", "H2O")
+        )
+        m.fs.properties.set_default_scaling(
+            "flow_mass_phase_comp", 1e-1, index=("Liq", "TDS")
+        )
+        m.fs.properties.set_default_scaling(
+            "flow_mass_phase_comp", 1e-1, index=("Liq", "TSS")
+        )
+        m.fs.properties.set_default_scaling(
+            "flow_mass_phase_comp", 1e-1, index=("Liq", "Sludge")
+        )
+        m.fs.unit = CoagulationFlocculation(property_package=m.fs.properties)
+        m.fs.unit.inlet.flow_mass_phase_comp[0, "Liq", "H2O"].fix(1000)
+        m.fs.unit.inlet.flow_mass_phase_comp[0, "Liq", "TDS"].fix(10)
+        m.fs.unit.inlet.flow_mass_phase_comp[0, "Liq", "TSS"].fix(10)
+        m.fs.unit.inlet.flow_mass_phase_comp[0, "Liq", "Sludge"].fix(0)
+        iscale.calculate_scaling_factors(m.fs.unit)
+        sf_sludge_frac = iscale.get_scaling_factor(
+            m.fs.unit.control_volume.properties_out[0.0].mass_frac_phase_comp[
+                "Liq", "Sludge"
+            ]
+        )
+        assert sf_sludge_frac == pytest.approx(100.0, rel=1e-5)
+
+        # Verify pre-scaled time index is preserved on a multi-time flowsheet
+        mt = ConcreteModel()
+        mt.fs = FlowsheetBlock(dynamic=False, time_set=[0, 1])
+        mt.fs.properties = CoagulationParameterBlock()
+        mt.fs.unit = CoagulationFlocculation(property_package=mt.fs.properties)
+        mt.fs.unit.inlet.flow_mass_phase_comp[0, "Liq", "H2O"].fix(1)
+        mt.fs.unit.inlet.flow_mass_phase_comp[0, "Liq", "TDS"].fix(0.01)
+        mt.fs.unit.inlet.flow_mass_phase_comp[0, "Liq", "TSS"].fix(0.01)
+        mt.fs.unit.inlet.flow_mass_phase_comp[0, "Liq", "Sludge"].fix(0.0)
+        mt.fs.unit.inlet.flow_mass_phase_comp[1, "Liq", "H2O"].fix(1)
+        mt.fs.unit.inlet.flow_mass_phase_comp[1, "Liq", "TDS"].fix(0.01)
+        mt.fs.unit.inlet.flow_mass_phase_comp[1, "Liq", "TSS"].fix(0.01)
+        mt.fs.unit.inlet.flow_mass_phase_comp[1, "Liq", "Sludge"].fix(0.0)
+        iscale.set_scaling_factor(mt.fs.unit.rapid_mixing_basin_vol[0], 42.0)
+        iscale.calculate_scaling_factors(mt.fs.unit)
+        assert iscale.get_scaling_factor(mt.fs.unit.rapid_mixing_basin_vol[0]) == 42.0
+        assert (
+            iscale.get_scaling_factor(mt.fs.unit.rapid_mixing_basin_vol[1]) is not None
+        )
