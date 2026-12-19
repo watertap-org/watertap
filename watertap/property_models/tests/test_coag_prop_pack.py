@@ -10,6 +10,7 @@
 # "https://github.com/watertap-org/watertap/"
 #################################################################################
 import pytest
+from pyomo.contrib.solver.common.util import NoSolutionError
 from watertap.property_models.unit_specific.coagulation_prop_pack import (
     CoagulationParameterBlock,
     CoagulationStateBlock,
@@ -329,5 +330,6 @@ class TestCoagulationPropPackFailures:
             ("flow_mass_phase_comp", ("Liq", "TSS")): 0.01,
             ("flow_mass_phase_comp", ("Liq", "Sludge")): 0.001,
         }
-        with pytest.raises(ValueError):
+        # all variables fixed: ipopt raises ValueError, ipopt_v2 NoSolutionError
+        with pytest.raises((ValueError, NoSolutionError)):
             results = model.fs.stream.calculate_state(var_args=args)

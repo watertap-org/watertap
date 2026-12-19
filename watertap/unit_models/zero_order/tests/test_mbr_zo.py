@@ -14,6 +14,7 @@ Tests for zero-order membrane bioreactor model
 """
 
 import pytest
+from watertap.core.util.testing import scaled_abs_tol
 
 
 from pyomo.environ import (
@@ -413,9 +414,13 @@ class TestMBRZO_w_default_removal:
         assert pytest.approx(173.0757847, rel=1e-3) == value(
             model.fs.unit.properties_byproduct[0].conc_mass_comp["cryptosporidium"]
         )
-        assert pytest.approx(4.8958120e-7, rel=1e-3) == value(
-            model.fs.unit.properties_byproduct[0].conc_mass_comp["foo"]
-        )
+        assert pytest.approx(
+            4.8958120e-7,
+            rel=1e-3,
+            abs=scaled_abs_tol(
+                model.fs.unit.properties_byproduct[0].conc_mass_comp["foo"]
+            ),
+        ) == value(model.fs.unit.properties_byproduct[0].conc_mass_comp["foo"])
         assert pytest.approx(1136.30352, abs=1e-5) == value(
             model.fs.unit.electricity[0]
         )

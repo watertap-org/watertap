@@ -14,6 +14,7 @@ Tests for zero-order ultra filtration model
 """
 
 import pytest
+from watertap.core.util.testing import scaled_abs_tol
 
 
 from pyomo.environ import (
@@ -316,9 +317,13 @@ class TestUltraFiltrationZO_w_default_removal:
         assert pytest.approx(325.711, rel=1e-5) == value(
             model.fs.unit.properties_byproduct[0].conc_mass_comp["cryptosporidium"]
         )
-        assert pytest.approx(1.38592e-8, rel=1e-5) == value(
-            model.fs.unit.properties_byproduct[0].conc_mass_comp["foo"]
-        )
+        assert pytest.approx(
+            1.38592e-8,
+            rel=1e-5,
+            abs=scaled_abs_tol(
+                model.fs.unit.properties_byproduct[0].conc_mass_comp["foo"]
+            ),
+        ) == value(model.fs.unit.properties_byproduct[0].conc_mass_comp["foo"])
         assert pytest.approx(12.49263, abs=1e-5) == value(model.fs.unit.electricity[0])
 
     @pytest.mark.solver

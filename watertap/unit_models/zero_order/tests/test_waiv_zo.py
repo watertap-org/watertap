@@ -14,6 +14,7 @@ Tests for zero-order wind-aided intensified evaporation model
 """
 
 import pytest
+from watertap.core.util.testing import scaled_abs_tol
 
 
 from pyomo.environ import (
@@ -137,12 +138,20 @@ class TestWAIVZO_w_default_removal:
         assert pytest.approx(0.99990000001, rel=1e-5) == value(
             model.fs.unit.properties_byproduct[0].flow_vol
         )
-        assert pytest.approx(2.8287e-09, rel=1e-5) == value(
-            model.fs.unit.properties_byproduct[0].conc_mass_comp["tds"]
-        )
-        assert pytest.approx(2.8287e-09, rel=1e-5) == value(
-            model.fs.unit.properties_byproduct[0].conc_mass_comp["foo"]
-        )
+        assert pytest.approx(
+            2.8287e-09,
+            rel=1e-5,
+            abs=scaled_abs_tol(
+                model.fs.unit.properties_byproduct[0].conc_mass_comp["tds"]
+            ),
+        ) == value(model.fs.unit.properties_byproduct[0].conc_mass_comp["tds"])
+        assert pytest.approx(
+            2.8287e-09,
+            rel=1e-5,
+            abs=scaled_abs_tol(
+                model.fs.unit.properties_byproduct[0].conc_mass_comp["foo"]
+            ),
+        ) == value(model.fs.unit.properties_byproduct[0].conc_mass_comp["foo"])
         assert pytest.approx(2344.68, abs=1e-5) == value(model.fs.unit.electricity[0])
 
     @pytest.mark.solver

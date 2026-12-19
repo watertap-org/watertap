@@ -47,6 +47,9 @@ from watertap.property_models.multicomp_aq_sol_prop_pack import MCASParameterBlo
 __author__ = "Johnson Dhanasekaran"
 
 solver = get_solver()
+# Trace feed concentration (mol/m3) used in place of exact zeros; 1e-4 mol/m3
+# is 1e-7 mol/L, i.e. the H+/OH- level of neutral water
+TRACE_CONC = 1e-4
 
 
 # -----------------------------------------------------------------------------
@@ -1174,6 +1177,10 @@ class Test_NMSU_bench_scale:
         bped_m = (bped_1, bped_2, bped_3)
 
         m = bped_m[ctr]
+        # Trace ions (mol/m3) in place of exact zeros in the feeds: the bpm
+        # salt concentration is min(Na+, Cl-) on each side, so zero acidic Na+
+        # or basic Cl- gives a zero empirical limiting current at the inlet
+        trace_conc = TRACE_CONC
 
         init_arg_diluate = {
             ("pressure", None): 101325 + salt_pressure[ctr] * 6894.76,
@@ -1189,14 +1196,15 @@ class Test_NMSU_bench_scale:
                 m.fs.unit.config.property_package.mw_comp["Na_+"]
                 + m.fs.unit.config.property_package.mw_comp["Cl_-"]
             ),
-            ("conc_mass_phase_comp", ("Liq", "H_+")): 0,
-            ("conc_mol_phase_comp", ("Liq", "OH_-")): 0,
+            ("conc_mass_phase_comp", ("Liq", "H_+")): trace_conc
+            * value(m.fs.properties.mw_comp["H_+"]),
+            ("conc_mol_phase_comp", ("Liq", "OH_-")): trace_conc,
         }
         init_arg_acidic = {
             ("pressure", None): 101325 + acid_pressure[ctr] * 6894.76,
             ("temperature", None): acid_temperature[ctr],
             ("flow_vol_phase", "Liq"): (1 * 1e-3 / 60) * flow_in[ctr],
-            ("conc_mol_phase_comp", ("Liq", "Na_+")): 0,
+            ("conc_mol_phase_comp", ("Liq", "Na_+")): trace_conc,
             ("conc_mol_phase_comp", ("Liq", "Cl_-")): acid_in[ctr]
             / value(
                 m.fs.unit.config.property_package.mw_comp["H_+"]
@@ -1207,7 +1215,7 @@ class Test_NMSU_bench_scale:
                 m.fs.unit.config.property_package.mw_comp["H_+"]
                 + m.fs.unit.config.property_package.mw_comp["Cl_-"]
             ),
-            ("conc_mol_phase_comp", ("Liq", "OH_-")): 0,
+            ("conc_mol_phase_comp", ("Liq", "OH_-")): trace_conc,
         }
         init_arg_basic = {
             ("pressure", None): 101325 + base_pressure[ctr] * 6894.76,
@@ -1218,8 +1226,8 @@ class Test_NMSU_bench_scale:
                 m.fs.unit.config.property_package.mw_comp["Na_+"]
                 + m.fs.unit.config.property_package.mw_comp["OH_-"]
             ),
-            ("conc_mol_phase_comp", ("Liq", "Cl_-")): 0,
-            ("conc_mol_phase_comp", ("Liq", "H_+")): 0,
+            ("conc_mol_phase_comp", ("Liq", "Cl_-")): trace_conc,
+            ("conc_mol_phase_comp", ("Liq", "H_+")): trace_conc,
             ("conc_mol_phase_comp", ("Liq", "OH_-")): base_in[ctr]
             / value(
                 m.fs.unit.config.property_package.mw_comp["Na_+"]

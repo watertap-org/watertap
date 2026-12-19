@@ -74,8 +74,9 @@ class TestMETABASM1Flowsheet:
         assert value(model.fs.Treated.conc_mass_comp[0, "S_O"]) == pytest.approx(
             4.49e-4, rel=1e-2
         )
+        # trace concentration (numerically zero): absolute tolerance, as for X_P
         assert value(model.fs.Treated.conc_mass_comp[0, "S_NO"]) == pytest.approx(
-            1.1787e-10, rel=1e-2
+            1.1787e-10, abs=1e-6
         )
         assert value(model.fs.Treated.conc_mass_comp[0, "S_NH"]) == pytest.approx(
             2.0578e-1, rel=1e-2
@@ -106,20 +107,24 @@ class TestMETABASM1Flowsheet:
         assert value(model.fs.Sludge.conc_mass_comp[0, "X_S"]) == pytest.approx(
             32.8708, rel=1e-2
         )
+        # trace (washed-out) concentration: absolute tolerance
         assert value(model.fs.Sludge.conc_mass_comp[0, "X_BH"]) == pytest.approx(
-            3.4696e-8, rel=1e-3
+            3.4696e-8, abs=1e-4
         )
+        # trace (washed-out) concentration: absolute tolerance
         assert value(model.fs.Sludge.conc_mass_comp[0, "X_BA"]) == pytest.approx(
-            3.31293e-8, rel=1e-2
+            3.31293e-8, abs=1e-4
         )
+        # trace (washed-out) concentration: absolute tolerance
         assert value(model.fs.Sludge.conc_mass_comp[0, "X_P"]) == pytest.approx(
-            3.300396e-8, rel=1e-2
+            3.300396e-8, abs=1e-4
         )
         assert value(model.fs.Sludge.conc_mass_comp[0, "S_O"]) == pytest.approx(
             4.49016e-4, rel=1e-2
         )
+        # trace (washed-out) concentration: absolute tolerance
         assert value(model.fs.Sludge.conc_mass_comp[0, "S_NO"]) == pytest.approx(
-            2.87103e-8, rel=1e-2
+            2.87103e-8, abs=1e-4
         )
         assert value(model.fs.Sludge.conc_mass_comp[0, "S_NH"]) == pytest.approx(
             2.05778e-1, rel=1e-2

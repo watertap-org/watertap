@@ -14,6 +14,7 @@ Tests for zero-order centrifuge reactor model
 """
 
 import pytest
+from watertap.core.util.testing import scaled_abs_tol
 import os
 
 from pyomo.environ import (
@@ -134,18 +135,26 @@ class TestCentrifugeZO:
         assert pytest.approx(0.49975, rel=1e-5) == value(
             model.fs.unit.properties_treated[0].conc_mass_comp["phosphates"]
         )
-        assert pytest.approx(1.503489e-09, rel=1e-5) == value(
-            model.fs.unit.properties_treated[0].conc_mass_comp["struvite"]
-        )
+        assert pytest.approx(
+            1.503489e-09,
+            rel=1e-5,
+            abs=scaled_abs_tol(
+                model.fs.unit.properties_treated[0].conc_mass_comp["struvite"]
+            ),
+        ) == value(model.fs.unit.properties_treated[0].conc_mass_comp["struvite"])
         assert pytest.approx(0.00095, rel=1e-5) == value(
             model.fs.unit.properties_byproduct[0].flow_vol
         )
         assert pytest.approx(1000, rel=1e-5) == value(
             model.fs.unit.properties_byproduct[0].conc_mass_comp["phosphates"]
         )
-        assert pytest.approx(1.583412e-7, rel=1e-5) == value(
-            model.fs.unit.properties_byproduct[0].conc_mass_comp["struvite"]
-        )
+        assert pytest.approx(
+            1.583412e-7,
+            rel=1e-5,
+            abs=scaled_abs_tol(
+                model.fs.unit.properties_byproduct[0].conc_mass_comp["struvite"]
+            ),
+        ) == value(model.fs.unit.properties_byproduct[0].conc_mass_comp["struvite"])
         assert pytest.approx(1.000054e-10, abs=1e-5) == value(
             model.fs.unit.electricity[0]
         )

@@ -567,13 +567,15 @@ def build_SKK_CP_calculation_with_kf_fixed():
     m.fs.unit.permeate_inlet.pressure[0].fix(5e5)
     m.fs.unit.permeate_inlet.temperature[0].fix(feed_temperature)
 
-    m.fs.unit.feed_side.deltaP.fix(membrane_pressure_drop)
-    m.fs.unit.permeate_side.deltaP.fix(membrane_pressure_drop)
+    # membrane_pressure_drop is the drop across the stage; deltaP is dP_dx
+    # (Pa/m), which left length (and width) undetermined
+    m.fs.unit.width.fix(1.1)
+    m.fs.unit.feed_side.deltaP_stage.fix(membrane_pressure_drop)
+    m.fs.unit.permeate_side.deltaP_stage.fix(membrane_pressure_drop)
 
-    m.fs.unit.feed_side.K[0, 0.0, "NaCl"].fix(kf)
-    m.fs.unit.feed_side.K[0, 1.0, "NaCl"].fix(kf)
-    m.fs.unit.permeate_side.K[0, 0.0, "NaCl"].fix(kp)
-    m.fs.unit.permeate_side.K[0, 1.0, "NaCl"].fix(kp)
+    m.fs.unit.feed_side.K.fix(kf)  # all of x, not only the ends
+    m.fs.unit.permeate_side.K.fix(kp)
+    m.fs.unit.structural_parameter.fix(1200e-6)  # as in the other OARO tests
 
     # scaling
     m.fs.properties.set_default_scaling(
@@ -594,10 +596,10 @@ class TestOsmoticallyAssistedReverseOsmosis_SKK_CP_calculation_with_kf_fixed(
         m = build_SKK_CP_calculation_with_kf_fixed()
 
         self.unit_solutions[m.fs.unit.flux_mass_phase_comp_avg[0, "Liq", "H2O"]] = (
-            9.1458e-4
+            7.0323e-4
         )
         self.unit_solutions[m.fs.unit.flux_mass_phase_comp_avg[0, "Liq", "NaCl"]] = (
-            3.9757e-6
+            4.5054e-6
         )
         self.unit_solutions[
             m.fs.unit.permeate_side.properties[0, 1].flow_mass_phase_comp["Liq", "H2O"]
@@ -607,47 +609,47 @@ class TestOsmoticallyAssistedReverseOsmosis_SKK_CP_calculation_with_kf_fixed(
         ] = 0.009167
         self.unit_solutions[
             m.fs.unit.permeate_side.properties[0, 0].flow_mass_phase_comp["Liq", "H2O"]
-        ] = 0.2197
+        ] = 0.18798
         self.unit_solutions[
             m.fs.unit.permeate_side.properties[0, 0].flow_mass_phase_comp["Liq", "NaCl"]
-        ] = 0.009763
+        ] = 0.0098425
         self.unit_solutions[
             m.fs.unit.feed_side.properties[0, 0].conc_mass_phase_comp["Liq", "NaCl"]
         ] = 78.8775
         self.unit_solutions[
             m.fs.unit.feed_side.properties[0, 1].conc_mass_phase_comp["Liq", "NaCl"]
-        ] = 159.6307
+        ] = 127.298
         x_interface_in = m.fs.unit.length_domain.at(2)
         self.unit_solutions[
             m.fs.unit.feed_side.properties_interface[
                 0, x_interface_in
             ].conc_mass_phase_comp["Liq", "NaCl"]
-        ] = 89.700
+        ] = 85.8395
         self.unit_solutions[
             m.fs.unit.feed_side.properties_interface[0, 1.0].conc_mass_phase_comp[
                 "Liq", "NaCl"
             ]
-        ] = 160.4275
+        ] = 129.284
         self.unit_solutions[
             m.fs.unit.permeate_side.properties[0, 1].conc_mass_phase_comp["Liq", "NaCl"]
         ] = 107.06
         self.unit_solutions[
             m.fs.unit.permeate_side.properties[0, 0].conc_mass_phase_comp["Liq", "NaCl"]
-        ] = 43.7056
+        ] = 51.3756
         self.unit_solutions[
             m.fs.unit.permeate_side.properties_interface[
                 0, x_interface_in
             ].conc_mass_phase_comp["Liq", "NaCl"]
-        ] = 45.1565
+        ] = 26.935
         self.unit_solutions[
             m.fs.unit.permeate_side.properties_interface[0, 1.0].conc_mass_phase_comp[
                 "Liq", "NaCl"
             ]
-        ] = 106.0555
+        ] = 73.0512
         self.unit_solutions[m.fs.unit.feed_side.cp_modulus[0, 0, "NaCl"]] = 1.1
-        self.unit_solutions[m.fs.unit.feed_side.cp_modulus[0, 1, "NaCl"]] = 1.005
+        self.unit_solutions[m.fs.unit.feed_side.cp_modulus[0, 1, "NaCl"]] = 1.0156
         self.unit_solutions[m.fs.unit.permeate_side.cp_modulus[0, 0, "NaCl"]] = 1.1
-        self.unit_solutions[m.fs.unit.permeate_side.cp_modulus[0, 1, "NaCl"]] = 0.9906
+        self.unit_solutions[m.fs.unit.permeate_side.cp_modulus[0, 1, "NaCl"]] = 0.68234
 
         self.conservation_equality = {
             "Check 1": {
