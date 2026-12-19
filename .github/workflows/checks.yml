@@ -89,7 +89,7 @@ jobs:
       fail-fast: false
       matrix:
         python-version:
-          - '3.10'
+          # 3.10 dropped: Pyomo (main and the linear-presolve fix branch) requires >=3.11
           - '3.11'
           - '3.12'
           - '3.13'
@@ -104,7 +104,7 @@ jobs:
             os-version: windows-2022
           # - os: macos
           #   os-version: macos-10.15
-          - python-version: '3.10'
+          - python-version: '3.11'
             # limit uploading coverage report for a single Python version in the matrix
             coverage: true
     steps:
@@ -200,7 +200,7 @@ jobs:
       fail-fast: false
       matrix:
         python-version:
-          - '3.10'
+          # 3.10 dropped: Pyomo (main and the linear-presolve fix branch) requires >=3.11
           - '3.11'
           - '3.12'
           - '3.13'
@@ -273,8 +273,8 @@ jobs:
       fail-fast: false
       matrix:
         python-version:
-          - '3.10'
           - '3.11'
+          - '3.12'
         os:
           - linux
           - win64

@@ -4,6 +4,7 @@ requires = ["setuptools >= 64"]
 
 [project]
 name = "watertap"
+requires-python = ">=3.11"
 description = "WaterTAP modeling library"
 readme = { file = "README.md", content-type = "text/markdown" }
 authors = [{ name = "NAWI team" }]
@@ -18,7 +19,6 @@ classifiers = [
     "Operating System :: Unix",
     "Programming Language :: Python",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
@@ -113,7 +113,7 @@ include = ["watertap*"]
 
 
 [tool.pylint.main]
-py-version = "3.10"
+py-version = "3.11"
 
 [tool.setuptools.package-data]
 "*" = ["*.json", "*.yaml", "*.yml", "*.csv", "*.png"]

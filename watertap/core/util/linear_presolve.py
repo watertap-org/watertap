@@ -44,6 +44,7 @@ import tempfile
 
 import numpy as np
 import pyomo.environ as pyo
+from pyomo.common.modeling import unique_component_name
 from pyomo.repn.plugins.nl_writer import NLWriter
 from pyomo.contrib.pynumero.interfaces.ampl_nlp import AmplNLP
 from idaes.core.util.scaling import (
@@ -94,15 +95,29 @@ def prepare_presolved_solve(
 
 
 def _prepare(blk, writer_options, max_grad, min_scale):
-    with tempfile.TemporaryDirectory() as tmp:
-        nl_file = os.path.join(tmp, "presolved.nl")
-        with open(nl_file, "w", newline="\n") as f:
-            info = NLWriter().write(
-                blk, f, io.StringIO(), io.StringIO(), **writer_options
-            )
-        if info.constraints and info.variables:
-            jac = _jacobian(nl_file, info)
-            _set_jacobian_factors(info, jac, max_grad, min_scale)
+    n_obj = sum(1 for _ in blk.component_data_objects(pyo.Objective, active=True))
+    if n_obj > 1:
+        raise ValueError(f"{n_obj} active objectives; PyNumero needs exactly one")
+    dummy = None
+    if n_obj == 0:
+        # The PyNumero ASL library terminates the whole process (exit(1)) on an
+        # NL file without exactly one objective (Linux builds), so write square
+        # problems with a constant objective; it does not change the Jacobian.
+        dummy = unique_component_name(blk, "_presolve_scaling_objective")
+        blk.add_component(dummy, pyo.Objective(expr=0))
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            nl_file = os.path.join(tmp, "presolved.nl")
+            with open(nl_file, "w", newline="\n") as f:
+                info = NLWriter().write(
+                    blk, f, io.StringIO(), io.StringIO(), **writer_options
+                )
+            if info.constraints and info.variables:
+                jac = _jacobian(nl_file, info)
+                _set_jacobian_factors(info, jac, max_grad, min_scale)
+    finally:
+        if dummy is not None:
+            blk.del_component(dummy)
 
 
 def _jacobian(nl_file, info):
