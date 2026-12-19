@@ -17,7 +17,9 @@ from idaes.core import UnitModelBlockData, useDefault, declare_process_block_cla
 from idaes.core.util.config import is_physical_parameter_block
 import idaes.logger as idaeslog
 from idaes.core.util.exceptions import ConfigurationError
-from idaes.core.util.tables import create_stream_table_dataframe
+from idaes.core.util.tables import create_stream_table_dataframe, stream_states_dict
+from idaes.core.util.units_of_measurement import report_quantity
+from pandas import DataFrame
 
 from pyomo.common.config import ConfigBlock, ConfigValue, In, Bool
 import pyomo.environ as pyo
@@ -347,9 +349,16 @@ class ZeroOrderBaseData(UnitModelBlockData):
         return self._get_Q(t)
 
     def _get_stream_table_contents(self, time_point=0):
-        return create_stream_table_dataframe(
-            self._stream_table_dict, time_point=time_point
-        )
+        try:
+            return create_stream_table_dataframe(
+                self._stream_table_dict, time_point=time_point
+            )
+        except ZeroDivisionError:
+            # a stream with zero total flow (e.g. an unused byproduct) has 0/0
+            # concentrations: report those as NaN instead of failing
+            return _stream_table_nan_on_zero_division(
+                self._stream_table_dict, time_point
+            )
 
     def _get_performance_contents(self, time_point=0):
         var_dict = {}
@@ -553,3 +562,23 @@ class ZeroOrderBaseData(UnitModelBlockData):
         blk.config.flowsheet_costing_block.cost_flow(
             blk.unit_model.electricity[t0], "electricity"
         )
+
+
+def _stream_table_nan_on_zero_division(streams, time_point):
+    """create_stream_table_dataframe, with NaN for quantities that divide by zero."""
+    table = {"Units": {}}
+    for name, sb in stream_states_dict(streams, time_point=time_point).items():
+        table[name] = {}
+        for k, comp in sb.define_display_vars().items():
+            for i in comp:
+                key = k if i is None else f"{k} {i}"
+                try:
+                    quant = report_quantity(comp[i])
+                except ZeroDivisionError:
+                    units = pyo.units.get_units(comp[i])
+                    if units is None:
+                        units = pyo.units.dimensionless
+                    quant = report_quantity(float("nan") * units)
+                table[name][key] = quant.m
+                table["Units"].setdefault(key, quant.u)
+    return DataFrame.from_dict(table, orient="columns")

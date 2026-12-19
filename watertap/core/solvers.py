@@ -13,11 +13,14 @@
 __all__ = [
     "get_solver",
 ]
+import warnings
+
 from pyomo_pounce.v2 import LegacyPounceSolver
 from pyomo.contrib.solver.common.util import NoSolutionError
 import pyomo.environ as pyo
 import idaes
 
+from watertap.core.util.linear_presolve import prepare_presolved_solve
 from watertap_solvers import get_solver as _watertap_get_solver
 
 # TEMPORARY (pounce_v2_test): the default solver (ipopt-watertap) is replaced by
@@ -25,7 +28,9 @@ from watertap_solvers import get_solver as _watertap_get_solver
 # https://github.com/avdudchenko/pse_nlp_benchmarker
 # Requires: pip install pounce-solver "pyomo-pounce[pyomo-v2]"
 POUNCE_V2_OPTIONS = {
-    "nlp_scaling_method": "gradient-based",
+    # ipopt-watertap scaling: user scaling factors + Jacobian constraint factors
+    # computed on the presolved rows (see _WaterTAPPounce)
+    "nlp_scaling_method": "user-scaling",
     "tol": 1e-8,
     "constr_viol_tol": 1e-8,
     "acceptable_constr_viol_tol": 1e-8,
@@ -40,18 +45,44 @@ POUNCE_V2_OPTIONS = {
     "dual_divergence_retry": "yes",
 }
 POUNCE_V2_WRITER_CONFIG = {
-    "scale_model": True,  # NL writer applies scaling_factor suffixes
+    "scale_model": True,  # used only with gradient-based; user-scaling exports suffixes
     "linear_presolve": True,
     "skip_trivial_constraints": True,
 }
 
 
+def _user_scaling(solver):
+    # plain dict: v2 options.get() returns UninitializedConfigValue
+    return dict(solver.options.items()).get("nlp_scaling_method") == "user-scaling"
+
+
 class _WaterTAPPounce(LegacyPounceSolver):
     """pounce_v2 that returns an infeasible result, as ipopt-watertap does, when
     the NL writer (linear presolve / trivial constraints) proves the model
-    infeasible, instead of raising NoSolutionError."""
+    infeasible, instead of raising NoSolutionError.
+
+    With nlp_scaling_method="user-scaling" the scaling_factor suffixes go to
+    Pounce (scale_model is turned off in get_solver). With linear presolve as
+    well, constraints without a scaling factor get ipopt-watertap's Jacobian
+    factor computed on the presolved rows (prepare_presolved_solve)."""
 
     def solve(self, model, *args, **kwds):
+        options = dict(self.options.items())
+        writer_config = self.config.writer_config.value()
+        with warnings.catch_warnings():
+            # no scaling_factor suffix (nothing to scale) is fine, as in ipopt-watertap
+            warnings.filterwarnings("ignore", "pounce solve: nlp_scaling_method")
+            if not (writer_config.get("linear_presolve") and _user_scaling(self)):
+                return self._solve(model, *args, **kwds)
+            with prepare_presolved_solve(
+                model,
+                writer_config,
+                max_grad=options.get("nlp_scaling_max_gradient", 100),
+                min_scale=options.get("nlp_scaling_min_value", 1e-8),
+            ):
+                return self._solve(model, *args, **kwds)
+
+    def _solve(self, model, *args, **kwds):
         try:
             return super().solve(model, *args, **kwds)
         except NoSolutionError as err:
@@ -64,7 +95,10 @@ class _WaterTAPPounce(LegacyPounceSolver):
 def get_solver(solver=None, options=None):
     solver = _WaterTAPPounce()
     solver.options.update({**POUNCE_V2_OPTIONS, **(options or {})})
-    solver.config.writer_config.set_value(POUNCE_V2_WRITER_CONFIG)
+    writer_config = dict(POUNCE_V2_WRITER_CONFIG)
+    if _user_scaling(solver):
+        writer_config["scale_model"] = False  # export the suffixes to Pounce instead
+    solver.config.writer_config.set_value(writer_config)
     return solver
 
 

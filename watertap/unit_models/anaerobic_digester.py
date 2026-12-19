@@ -40,6 +40,8 @@ from pyomo.environ import (
     log,
     Suffix,
     NonNegativeReals,
+    Objective,
+    maximize,
 )
 
 # Import IDAES cores
@@ -71,6 +73,15 @@ from idaes.core.scaling import CustomScalerBase, ConstraintScalingScheme
 from watertap.costing.unit_models.anaerobic_digester import cost_anaerobic_digester
 
 __author__ = "Alejandro Garciadiego, Andrew Lee, Xinhong Liu, Marcus Holly"
+
+# Growing biomass of ADM1 / modified ADM1, used by the find_methane_producing_state option
+# of initialize_build
+_GROWING_BIOMASS = ("X_su", "X_aa", "X_fa", "X_c4", "X_pro", "X_ac", "X_h2")
+# weight of methane (kg per m3 of feed) against total biomass (kg/m3) in the
+# objective; 0.2-0.5 reached the fully active state of the electroNP digester
+_METHANE_WEIGHT = 0.3
+# lower limit (kg/m3) on the starting biomass of the methane-producing solve
+_MIN_BIOMASS_START = 1e-2
 
 
 class ADScaler(CustomScalerBase):
@@ -1158,6 +1169,7 @@ see reaction package for documentation.}""",
         outlvl=idaeslog.NOTSET,
         solver=None,
         optarg=None,
+        find_methane_producing_state=False,
     ):
         """
         Initialization routine for anaerobic digester unit model.
@@ -1176,6 +1188,16 @@ see reaction package for documentation.}""",
                      default solver options)
             solver : str indicating which solver to use during
                      initialization (default = None, use default IDAES solver)
+            find_methane_producing_state : if True, move the solution to the active
+                (methane-producing) steady state. The steady-state equations
+                also have washout solutions in which growing biomass (e.g.
+                X_h2) is zero, and the standard routine usually ends on one.
+                The biomass material balances are relaxed to "growth plus
+                inflow >= washout plus decay" and methane production plus
+                total biomass is maximized; at the optimum the relaxed
+                balances are tight, i.e. it is a steady state of the original
+                equations. The unit is then re-solved with the balances
+                restored (default = False).
 
         Returns:
             None
@@ -1260,10 +1282,6 @@ see reaction package for documentation.}""",
             "Initialization Step 3 {}.".format(idaeslog.condition(results))
         )
 
-        # ---------------------------------------------------------------------
-        # Release states
-        self.liquid_phase.release_state(flags, outlvl)
-
         self.liquid_phase.reactions[0.0].pKW.unfix()
         self.liquid_phase.reactions[0.0].pK_a_co2.unfix()
         self.liquid_phase.reactions[0.0].pK_a_IN.unfix()
@@ -1277,6 +1295,18 @@ see reaction package for documentation.}""",
         self.Ch4_Henrys_law.activate()
         self.H2_Henrys_law.activate()
 
+        # ---------------------------------------------------------------------
+        # Move to the active steady state
+        if find_methane_producing_state and check_optimal_termination(results):
+            results = self._solve_methane_producing_state(solverobj, solve_log)
+            init_log.info_high(
+                "Initialization Step 4 {}.".format(idaeslog.condition(results))
+            )
+
+        # ---------------------------------------------------------------------
+        # Release states
+        self.liquid_phase.release_state(flags, outlvl)
+
         if not check_optimal_termination(results):
             raise InitializationError(
                 f"{self.name} failed to initialize successfully. Please check "
@@ -1284,6 +1314,47 @@ see reaction package for documentation.}""",
             )
 
         init_log.info("Initialization Complete: {}".format(idaeslog.condition(results)))
+
+    def _solve_methane_producing_state(self, solverobj, solve_log):
+        out = self.liquid_phase.properties_out[0.0]
+        vap = self.vapor_phase[0.0]
+        balances = self.liquid_phase.material_balances
+        biomass = [j for j in _GROWING_BIOMASS if j in out.conc_mass_comp]
+        # methane per volume of feed (kg/m3), same units as the biomass terms,
+        # weighted so that neither term dominates: methane alone can leave
+        # slow growers with little methane yield (X_c4) at zero, biomass alone
+        # trades acetoclastic methanogens (X_ac) for other biomass
+        methane = (
+            _METHANE_WEIGHT
+            * vap.flow_vol
+            * vap.conc_mass_comp["S_ch4"]
+            / self.liquid_phase.properties_in[0.0].flow_vol
+        )
+        self._methane_ss_balances = Constraint(
+            biomass, rule=lambda b, j: balances[0.0, "Liq", j].body >= 0
+        )
+        self._methane_ss_objective = Objective(
+            expr=methane + sum(out.conc_mass_comp[j] for j in biomass),
+            sense=maximize,
+        )
+        for j in biomass:
+            balances[0.0, "Liq", j].deactivate()
+            # start off the zero bound: with zero biomass in the feed a washed-out
+            # species sits at ~1e-20, where the interior point does not move it
+            x = out.conc_mass_comp[j]
+            x.set_value(max(x.value, _MIN_BIOMASS_START))
+        try:
+            with idaeslog.solver_log(solve_log, idaeslog.DEBUG) as slc:
+                results = solverobj.solve(self, tee=slc.tee)
+        finally:
+            for j in biomass:
+                balances[0.0, "Liq", j].activate()
+            self.del_component(self._methane_ss_objective)
+            self.del_component(self._methane_ss_balances)
+        if check_optimal_termination(results):
+            with idaeslog.solver_log(solve_log, idaeslog.DEBUG) as slc:
+                results = solverobj.solve(self, tee=slc.tee)
+        return results
 
     @property
     def default_costing_method(self):

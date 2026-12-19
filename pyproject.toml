@@ -43,7 +43,8 @@ dependencies = [
     # allow X.Y.Z stable release(s) and X.Y+1.dev0 (i.e. the main branch after X.Y.Z)
     # disallow X.Y+1.0rc0 (i.e. forcing a manual update to this requirement)
     "idaes-pse>=2.13.0",
-    "pyomo >=6.9.5",
+    # linear presolve fixes (cancellation, initial-value averaging) not yet released
+    "pyomo @ git+https://github.com/avdudchenko/pyomo.git@fix_issue_in_presolve",
     "watertap-solvers",
     "pounce-solver",                # watertap.core.solvers (pounce_v2 test)
     "pyomo-pounce[pyomo-v2]",
