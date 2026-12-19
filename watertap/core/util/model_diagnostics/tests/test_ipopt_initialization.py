@@ -106,7 +106,8 @@ IPOPT will move scaled initial value for variable y from 1.000000e+03 to 9.91000
     def test_assert_no_initialization_perturbation1(self, b):
         with pytest.raises(
             ValueError,
-            match="IPOPT will move scaled initial value for variable x from 1.000000e-07 to 1.000000e-02",
+            # last digit depends on the default solver's bound_relax_factor (1e-8 or 0)
+            match="IPOPT will move scaled initial value for variable x from 1.000000e-07 to 1.00000[01]e-02",
         ):
             assert_no_initialization_perturbation(b)
 

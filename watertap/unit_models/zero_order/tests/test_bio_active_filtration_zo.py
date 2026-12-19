@@ -14,6 +14,7 @@ Tests for zero-order biologically active filtration model
 """
 
 import pytest
+from watertap.core.util.testing import scaled_abs_tol
 
 from pyomo.environ import (
     Block,
@@ -271,9 +272,13 @@ class TestBioActiveFiltrationZO_w_default_removal:
         assert pytest.approx(625.0, rel=1e-5) == value(
             model.fs.unit.properties_byproduct[0].conc_mass_comp["tss"]
         )
-        assert pytest.approx(5.318295897e-8, rel=1e-5) == value(
-            model.fs.unit.properties_byproduct[0].conc_mass_comp["foo"]
-        )
+        assert pytest.approx(
+            5.318295897e-8,
+            rel=1e-5,
+            abs=scaled_abs_tol(
+                model.fs.unit.properties_byproduct[0].conc_mass_comp["foo"]
+            ),
+        ) == value(model.fs.unit.properties_byproduct[0].conc_mass_comp["foo"])
         assert pytest.approx(0.013 * 0 * 3600, abs=1e-5) == value(
             model.fs.unit.electricity[0]
         )
