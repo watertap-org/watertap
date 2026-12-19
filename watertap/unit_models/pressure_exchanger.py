@@ -379,7 +379,7 @@ class PressureExchangerData(InitializationMixin, UnitModelBlockData):
                 return b.brine_side.properties_in[
                     t
                 ].pressure == b.feed_side.properties_out[t].pressure + pyunits.convert(
-                    b.high_pressure_difference[t], to_units=pyunits.Pa
+                    b.high_pressure_difference[t], to_units=units_meta("pressure")
                 )
 
             @self.Constraint(
@@ -389,7 +389,7 @@ class PressureExchangerData(InitializationMixin, UnitModelBlockData):
                 return b.brine_side.properties_out[
                     t
                 ].pressure == b.feed_side.properties_in[t].pressure + pyunits.convert(
-                    b.low_pressure_difference[t], to_units=pyunits.Pa
+                    b.low_pressure_difference[t], to_units=units_meta("pressure")
                 )
 
         else:
@@ -516,95 +516,123 @@ class PressureExchangerData(InitializationMixin, UnitModelBlockData):
 
         init_log.info_high("Initialize inlets complete")
 
-        # check that inlets are feasible
-        if value(self.feed_side.properties_in[0].pressure) > value(
-            self.brine_side.properties_in[0].pressure
-        ):
-            raise ConfigurationError(
-                "Initializing pressure exchanger failed because "
-                "the feed side inlet has a higher pressure "
-                "than the brine side inlet"
-            )
-        # only needed when there is no mass trnasfer
+        t0 = self.flowsheet().config.time.first()
+        units_meta = self.config.property_package.get_metadata().get_derived_units
+        eq_flow_was_active = self.eq_equal_flow_vol.active
 
-        if (
-            abs(
-                value(self.feed_side.properties_in[0].flow_vol)
-                - value(self.brine_side.properties_in[0].flow_vol)
-            )
-            / value(self.brine_side.properties_in[0].flow_vol)
-            > 1e-4
-            and not self.config.has_mixing
-            and not self.config.has_leakage
-        ):  # flow_vol values are not within 0.1%
-            raise ConfigurationError(
-                "Initializing pressure exchanger failed because "
-                "the volumetric flow rates are not equal for both inlets "
-                + str(value(self.brine_side.properties_out[0].flow_vol))
-                + ","
-                + str(value(self.feed_side.properties_in[0].flow_vol))
-            )
-        else:  # volumetric flow is equal, deactivate flow constraint for the solve
+        try:
+            # check that inlets are feasible
+            if value(self.feed_side.properties_in[t0].pressure) > value(
+                self.brine_side.properties_in[t0].pressure
+            ):
+                raise ConfigurationError(
+                    "Initializing pressure exchanger failed because "
+                    "the feed side inlet has a higher pressure "
+                    "than the brine side inlet"
+                )
+            # only needed when there is no mass transfer or leakage
+            brine_flow_vol = value(self.brine_side.properties_in[t0].flow_vol)
+            feed_flow_vol = value(self.feed_side.properties_in[t0].flow_vol)
+            if not self.config.has_mixing and not self.config.has_leakage:
+                unequal_flow = (
+                    feed_flow_vol != 0
+                    if brine_flow_vol == 0
+                    else abs(feed_flow_vol - brine_flow_vol) / abs(brine_flow_vol)
+                    > 1e-4
+                )
+                if unequal_flow:  # flow_vol values are not within 0.01%
+                    raise ConfigurationError(
+                        "Initializing pressure exchanger failed because "
+                        "the volumetric flow rates are not equal for both inlets "
+                        f"{brine_flow_vol},{feed_flow_vol}"
+                    )
+
+            # Deactivate flow constraint while both inlets are held fixed during init
             self.eq_equal_flow_vol.deactivate()
 
-        # initialize outlets from inlets and update pressure
-        def propogate_state(sb1, sb2):
-            state_dict_1 = sb1.define_state_vars()
-            state_dict_2 = sb2.define_state_vars()
-            for k in state_dict_1.keys():
-                if state_dict_1[k].is_indexed():
-                    for m in state_dict_1[k].keys():
-                        state_dict_2[k][m].value = state_dict_1[k][m].value
-                else:
-                    state_dict_2[k].value = state_dict_1[k].value
+            # initialize outlets from inlets and update pressure
+            def propogate_state(sb1, sb2):
+                state_dict_1 = sb1.define_state_vars()
+                state_dict_2 = sb2.define_state_vars()
+                for k in state_dict_1.keys():
+                    if state_dict_1[k].is_indexed():
+                        for m in state_dict_1[k].keys():
+                            state_dict_2[k][m].value = state_dict_1[k][m].value
+                    else:
+                        state_dict_2[k].value = state_dict_1[k].value
 
-        # feed side
-        propogate_state(
-            self.feed_side.properties_in[0],
-            self.feed_side.properties_out[0],
-        )
-        if self.config.pressure_exchange_calculation is PressureExchangeType.efficiency:
-            self.feed_side.properties_out[0].pressure = self.feed_side.properties_in[
-                0
-            ].pressure.value + self.efficiency_pressure_exchanger[0].value * (
-                self.brine_side.properties_in[0].pressure.value
-                - self.feed_side.properties_in[0].pressure.value
+            # feed side
+            propogate_state(
+                self.feed_side.properties_in[t0],
+                self.feed_side.properties_out[t0],
             )
-        elif (
-            self.config.pressure_exchange_calculation
-            is PressureExchangeType.high_pressure_difference
-        ):
-            self.feed_side.properties_out[0].pressure = (
-                self.brine_side.properties_in[0].pressure.value
-                - self.high_pressure_difference[0].value
+            if (
+                self.config.pressure_exchange_calculation
+                is PressureExchangeType.efficiency
+            ):
+                self.feed_side.properties_out[
+                    t0
+                ].pressure = self.feed_side.properties_in[
+                    t0
+                ].pressure.value + self.efficiency_pressure_exchanger[
+                    t0
+                ].value * (
+                    self.brine_side.properties_in[t0].pressure.value
+                    - self.feed_side.properties_in[t0].pressure.value
+                )
+            elif (
+                self.config.pressure_exchange_calculation
+                is PressureExchangeType.high_pressure_difference
+            ):
+                hpd = value(
+                    pyunits.convert(
+                        self.high_pressure_difference[t0],
+                        to_units=units_meta("pressure"),
+                    )
+                )
+                self.feed_side.properties_out[t0].pressure = (
+                    self.brine_side.properties_in[t0].pressure.value - hpd
+                )
+
+            # brine side
+            propogate_state(
+                self.brine_side.properties_in[t0],
+                self.brine_side.properties_out[t0],
             )
+            if (
+                self.config.pressure_exchange_calculation
+                is PressureExchangeType.high_pressure_difference
+            ):
+                lpd = value(
+                    pyunits.convert(
+                        self.low_pressure_difference[t0],
+                        to_units=units_meta("pressure"),
+                    )
+                )
+                self.brine_side.properties_out[t0].pressure.value = (
+                    self.feed_side.properties_in[t0].pressure.value + lpd
+                )
+            else:
+                self.brine_side.properties_out[t0].pressure.value = (
+                    self.feed_side.properties_in[t0].pressure.value
+                )
+            init_log.info_high("Initialize outlets complete")
 
-        # brine side
-        propogate_state(
-            self.brine_side.properties_in[0],
-            self.brine_side.properties_out[0],
-        )
-        self.brine_side.properties_out[0].pressure.value = self.feed_side.properties_in[
-            0
-        ].pressure.value
-        init_log.info_high("Initialize outlets complete")
+            interval_initializer(self)
 
-        interval_initializer(self)
-
-        # Solve unit
-        with idaeslog.solver_log(solve_log, idaeslog.DEBUG) as slc:
-            res = opt.solve(self, tee=slc.tee)
-        init_log.info("Initialization complete: {}".format(idaeslog.condition(res)))
-
-        # release state of fixed variables
-        self.feed_side.properties_in.release_state(flags_low_in)
-        self.brine_side.properties_in.release_state(flags_high_in)
+            # Solve unit
+            with idaeslog.solver_log(solve_log, idaeslog.DEBUG) as slc:
+                res = opt.solve(self, tee=slc.tee)
+            init_log.info("Initialization complete: {}".format(idaeslog.condition(res)))
+        finally:
+            # restore flow constraint state and release fixed inlet state
+            if eq_flow_was_active:
+                self.eq_equal_flow_vol.activate()
+            self.feed_side.properties_in.release_state(flags_low_in)
+            self.brine_side.properties_in.release_state(flags_high_in)
 
         if not check_optimal_termination(res):
             raise InitializationError(f"Unit model {self.name} failed to initialize")
-
-        # reactivate volumetric flow constraint
-        self.eq_equal_flow_vol.activate()
 
     def calculate_scaling_factors(self):
         super().calculate_scaling_factors()
@@ -627,15 +655,19 @@ class PressureExchangerData(InitializationMixin, UnitModelBlockData):
                 iscale.set_scaling_factor(self.mixing_vol, 1)
 
         # scale expressions
-        if iscale.get_scaling_factor(self.feed_side.work) is None:
-            sf = iscale.get_scaling_factor(self.feed_side.properties_in[0].flow_vol)
-            sf = sf * iscale.get_scaling_factor(self.feed_side.deltaP[0])
-            iscale.set_scaling_factor(self.feed_side.work, sf)
+        for t, v in self.feed_side.work.items():
+            if iscale.get_scaling_factor(v) is None:
+                sf = iscale.get_scaling_factor(
+                    self.feed_side.properties_in[t].flow_vol
+                ) * iscale.get_scaling_factor(self.feed_side.deltaP[t])
+                iscale.set_scaling_factor(v, sf)
 
-        if iscale.get_scaling_factor(self.brine_side.work) is None:
-            sf = iscale.get_scaling_factor(self.brine_side.properties_in[0].flow_vol)
-            sf = sf * iscale.get_scaling_factor(self.brine_side.deltaP[0])
-            iscale.set_scaling_factor(self.brine_side.work, sf)
+        for t, v in self.brine_side.work.items():
+            if iscale.get_scaling_factor(v) is None:
+                sf = iscale.get_scaling_factor(
+                    self.brine_side.properties_in[t].flow_vol
+                ) * iscale.get_scaling_factor(self.brine_side.deltaP[t])
+                iscale.set_scaling_factor(v, sf)
 
         # transform constraints
         for t, c in self.eq_pressure_transfer.items():
@@ -664,14 +696,20 @@ class PressureExchangerData(InitializationMixin, UnitModelBlockData):
 
         if hasattr(self, "eq_mass_transfer_term"):
             for (t, p, j), c in self.eq_mass_transfer_term.items():
-                sf = iscale.get_scaling_factor(
-                    self.brine_side.mass_transfer_term[t, p, j]
-                )
-                iscale.constraint_scaling_transform(c, sf)
-                sf = iscale.get_scaling_factor(
-                    self.feed_side.mass_transfer_term[t, p, j]
-                )
-                iscale.constraint_scaling_transform(c, sf)
+                sfs = [
+                    sf
+                    for sf in (
+                        iscale.get_scaling_factor(
+                            self.brine_side.mass_transfer_term[t, p, j]
+                        ),
+                        iscale.get_scaling_factor(
+                            self.feed_side.mass_transfer_term[t, p, j]
+                        ),
+                    )
+                    if sf is not None
+                ]
+                if sfs:
+                    iscale.constraint_scaling_transform(c, min(sfs))
 
         if hasattr(self, "eq_pressure_difference"):
             for t, c in self.eq_pressure_difference.items():
