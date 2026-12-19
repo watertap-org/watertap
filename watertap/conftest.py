@@ -52,7 +52,7 @@ def _handle_requires_idaes_solver(
     idaes_bin_dir = Path(bin_directory).resolve()
     if hasattr(solver, "executable"):
         solver_bin_path = Path(solver.executable()).resolve()
-    else:  # Pyomo v2 solvers (e.g. pounce_v2)
+    else:  # Pyomo v2 solvers (e.g. ipopt_v2)
         solver_bin_path = Path(solver.config.executable.path()).resolve()
 
     if not idaes_bin_dir in solver_bin_path.parents:

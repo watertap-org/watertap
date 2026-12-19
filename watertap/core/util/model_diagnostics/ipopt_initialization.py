@@ -36,7 +36,6 @@ def assert_no_initialization_perturbation(blk, optarg=None, solver=None):
     if solver.name not in (
         "ipopt",
         "ipopt-watertap",
-        "pounce",
     ):
         raise ValueError(f"Solver {solver.name} is not supported")
 

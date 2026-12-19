@@ -11,7 +11,7 @@
 #################################################################################
 """
 Helpers for solving WaterTAP models through Pyomo's NL writer with
-``linear_presolve=True`` (pyomo-pounce v2, ``pyomo.contrib.solver`` Ipopt, ...).
+``linear_presolve=True`` (``pyomo.contrib.solver`` Ipopt, ...).
 
 ``prepare_presolved_solve`` writes the NL file once with the solver's own writer
 options (so it sees exactly the presolved problem the solver will get) and sets

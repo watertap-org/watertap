@@ -46,8 +46,6 @@ dependencies = [
     # linear presolve fixes (cancellation, initial-value averaging) not yet released
     "pyomo @ git+https://github.com/avdudchenko/pyomo.git@fix_issue_in_presolve",
     "watertap-solvers",
-    "pounce-solver",                # watertap.core.solvers (pounce_v2 test)
-    "pyomo-pounce[pyomo-v2]",
     "pyyaml",            # watertap.core.wt_database
     # for parameter_sweep
     "parameter-sweep>=0.2.0",

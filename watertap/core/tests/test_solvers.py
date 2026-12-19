@@ -15,5 +15,5 @@ from watertap.core.solvers import get_solver
 
 
 def test_get_solver_returns_expected_default():
-    # pounce_v2_test: default solver is pounce_v2 instead of IpoptWaterTAP
-    assert get_solver().name == "pounce"
+    # ipopt_v2_with_lin_fixes: default solver is ipopt_v2 instead of IpoptWaterTAP
+    assert get_solver().name == "ipopt"
