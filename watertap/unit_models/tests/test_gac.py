@@ -16,6 +16,7 @@ import idaes.core.util.scaling as iscale
 
 from idaes.core import (
     FlowsheetBlock,
+    MaterialFlowBasis,
     UnitModelCostingBlock,
 )
 from watertap.core.solvers import get_solver
@@ -994,3 +995,93 @@ class TestGACErrorLog:
                 surface_diffusion_coefficient_type="calculated",
                 target_species={"species": "TCE"},
             )
+
+    @pytest.mark.unit
+    @pytest.mark.parametrize("bad_fe", [-1, 0, 1])
+    def test_finite_elements_validation(self, bad_fe):
+        m = pyo.ConcreteModel()
+        m.fs = FlowsheetBlock(dynamic=False)
+        m.fs.properties = MCASParameterBlock(
+            solute_list=["DCE"],
+            mw_data={"H2O": 0.018, "DCE": 0.09896},
+            ignore_neutral_charge=True,
+        )
+        with pytest.raises(
+            ConfigurationError,
+            match="'finite_elements_ss_approximation' must be >= 2",
+        ):
+            m.fs.unit = GAC(
+                property_package=m.fs.properties,
+                finite_elements_ss_approximation=bad_fe,
+            )
+
+    @pytest.mark.unit
+    def test_finite_elements_ignored_when_trapezoidal_disabled(self):
+        m = pyo.ConcreteModel()
+        m.fs = FlowsheetBlock(dynamic=False)
+        m.fs.properties = MCASParameterBlock(
+            solute_list=["DCE"],
+            mw_data={"H2O": 0.018, "DCE": 0.09896},
+            ignore_neutral_charge=True,
+        )
+        m.fs.unit = GAC(
+            property_package=m.fs.properties,
+            add_trapezoidal_effluent_approximation=False,
+            finite_elements_ss_approximation=1,
+        )
+        assert not hasattr(m.fs.unit, "ele_conc_ratio_replace")
+
+    @pytest.mark.unit
+    def test_conc_ratio_replace_below_start_rejected(self):
+        m = build_hand()
+        m.fs.unit.conc_ratio_replace.fix(0.005)
+        with pytest.raises(
+            ConfigurationError,
+            match="must be >= 'conc_ratio_start_breakthrough'",
+        ):
+            m.fs.unit.initialize()
+
+    @pytest.mark.unit
+    def test_calculate_scaling_factors_mass_basis_and_multi_species(self):
+        m = pyo.ConcreteModel()
+        m.fs = FlowsheetBlock(dynamic=False)
+        m.fs.properties = MCASParameterBlock(
+            solute_list=["A", "B"],
+            mw_data={"H2O": 0.018, "A": 0.1, "B": 0.1},
+            ignore_neutral_charge=True,
+        )
+        m.fs.unit = unit = GAC(
+            property_package=m.fs.properties,
+            target_species=["A", "B"],
+        )
+        # Switch scaling metadata to mass basis to verify mass-basis branch
+        unit.flow_basis = MaterialFlowBasis.mass
+        unit.process_flow.properties_in[0].flow_mass_phase_comp[...]
+        unit.process_flow.properties_out[0].flow_mass_phase_comp[...]
+        unit.gac_removed[0].flow_mass_phase_comp[...]
+        unit.gac_removed[0].flow_vol_phase[...]
+
+        iscale.set_scaling_factor(
+            unit.process_flow.properties_in[0].flow_mass_phase_comp["Liq", "A"], 1e3
+        )
+        iscale.set_scaling_factor(
+            unit.process_flow.properties_in[0].flow_mass_phase_comp["Liq", "B"], 1e6
+        )
+        iscale.set_scaling_factor(
+            unit.process_flow.properties_in[0].flow_mass_phase_comp["Liq", "H2O"], 1e-1
+        )
+        unit.calculate_scaling_factors()
+
+        # Each target species retains its own scaling factor rather than being overwritten
+        assert iscale.get_scaling_factor(
+            unit.process_flow.properties_out[0].flow_mass_phase_comp["Liq", "A"]
+        ) == pytest.approx(1e4)
+        assert iscale.get_scaling_factor(
+            unit.process_flow.properties_out[0].flow_mass_phase_comp["Liq", "B"]
+        ) == pytest.approx(1e7)
+        assert iscale.get_scaling_factor(
+            unit.gac_removed[0].flow_mass_phase_comp["Liq", "H2O"]
+        ) == pytest.approx(1.0)
+        assert iscale.get_scaling_factor(
+            unit.gac_removed[0].flow_vol_phase["Liq"]
+        ) == pytest.approx(1e6)

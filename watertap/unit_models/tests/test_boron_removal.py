@@ -12,11 +12,15 @@
 import pytest
 import idaes.core.util.scaling as iscale
 from watertap.property_models.multicomp_aq_sol_prop_pack import MCASParameterBlock
-from watertap.unit_models.boron_removal import BoronRemoval
+from watertap.unit_models.boron_removal import BoronRemoval, BoronRemovalData
 from pyomo.environ import (
     ConcreteModel,
+    SolverStatus,
+    TerminationCondition,
     units as pyunits,
+    value,
 )
+from pyomo.opt import SolverResults
 from idaes.core import (
     FlowsheetBlock,
 )
@@ -481,3 +485,263 @@ class TestBoronRemoval_BadConfigs:
             m.fs.unit = BoronRemoval(
                 property_package=m.fs.properties, chemical_mapping_data=map
             )
+
+
+class TestBoronRemoval_InitAndPropagation:
+    @pytest.mark.unit
+    def test_initial_oh_guess_units(self, monkeypatch):
+        m = base_boron_removal_model()
+        unit = m.fs.unit
+        observed = {}
+
+        class _SpySolver:
+            def solve(self, blk, tee=False):
+                observed["conc_mol_H"] = blk.conc_mol_H[0].value
+                observed["conc_mol_OH"] = blk.conc_mol_OH[0].value
+                res = SolverResults()
+                res.solver.status = SolverStatus.ok
+                res.solver.termination_condition = TerminationCondition.optimal
+                return res
+
+        monkeypatch.setattr(
+            "watertap.unit_models.boron_removal.get_solver",
+            lambda solver=None, optarg=None: _SpySolver(),
+        )
+        unit.initialize_build()
+
+        assert observed["conc_mol_H"] == pytest.approx(1e-4, rel=1e-12)
+        # Kw at 25 C is 1e-14 (mol/L)^2 = 1e-8 (mol/m^3)^2 -> [OH-] = 1e-4 mol/m^3
+        assert observed["conc_mol_OH"] == pytest.approx(1e-4, rel=1e-12)
+
+    @pytest.mark.unit
+    def test_zero_boron_rescale_no_zero_division(self, monkeypatch):
+        m = base_boron_removal_model()
+        unit = m.fs.unit
+        unit.inlet.flow_mol_phase_comp[0, "Liq", "B[OH]3"].fix(0.0)
+        unit.inlet.flow_mol_phase_comp[0, "Liq", "B[OH]4_-"].fix(0.0)
+
+        class _ZeroBoronSolver:
+            def solve(self, blk, tee=False):
+                blk.conc_mol_Boron[0].set_value(0.0)
+                blk.conc_mol_Borate[0].set_value(0.0)
+                blk.conc_mol_H[0].set_value(1e-4)
+                blk.conc_mol_OH[0].set_value(1e-4)
+                res = SolverResults()
+                res.solver.status = SolverStatus.ok
+                res.solver.termination_condition = TerminationCondition.optimal
+                return res
+
+        monkeypatch.setattr(
+            "watertap.unit_models.boron_removal.get_solver",
+            lambda solver=None, optarg=None: _ZeroBoronSolver(),
+        )
+        unit.initialize_build()
+
+        assert iscale.get_scaling_factor(unit.conc_mol_Boron[0]) == pytest.approx(100.0)
+        assert iscale.get_scaling_factor(unit.conc_mol_Borate[0]) == pytest.approx(
+            100.0
+        )
+        assert iscale.get_scaling_factor(unit.conc_mol_H[0]) == pytest.approx(1e6)
+        assert iscale.get_scaling_factor(unit.conc_mol_OH[0]) == pytest.approx(1e6)
+
+    @pytest.mark.unit
+    def test_propogate_initial_state_preserves_prop_in(self):
+        m = alk_boron_removal_model()
+        unit = m.fs.unit
+        prop_in = unit.control_volume.properties_in[0]
+        prop_out = unit.control_volume.properties_out[0]
+
+        prop_in.conc_mol_phase_comp["Liq", "B[OH]3"].set_value(0.321)
+        prop_in.flow_vol_phase["Liq"].set_value(0.0025)
+        prop_out.conc_mol_phase_comp["Liq", "B[OH]3"].set_value(999.0)
+
+        unit.propogate_initial_state()
+
+        # Inlet derived properties must not be overwritten
+        assert prop_in.conc_mol_phase_comp["Liq", "B[OH]3"].value == pytest.approx(
+            0.321
+        )
+        assert prop_in.flow_vol_phase["Liq"].value == pytest.approx(0.0025)
+        # Outlet receives propagated estimate from inlet flows
+        expected_c_b = 55000.0 * (2e-4 / (100.0 + 2e-4 + 1e-6 + 1e-4 + 1e-4))
+        assert prop_out.conc_mol_phase_comp["Liq", "B[OH]3"].value == pytest.approx(
+            expected_c_b, rel=1e-9
+        )
+
+    @pytest.mark.unit
+    def test_propogate_initial_state_multi_time(self):
+        m = ConcreteModel()
+        m.fs = FlowsheetBlock(dynamic=False, time_set=[0, 1])
+        ion_dict = {
+            "solute_list": ["B[OH]3", "B[OH]4_-", "Na_+"],
+            "mw_data": {
+                "H2O": 18e-3,
+                "B[OH]3": 61.83e-3,
+                "B[OH]4_-": 78.83e-3,
+                "Na_+": 23e-3,
+            },
+            "charge": {"B[OH]4_-": -1, "Na_+": 1, "B[OH]3": 0},
+        }
+        m.fs.properties = MCASParameterBlock(**ion_dict)
+        cmap = {
+            "boron_name": "B[OH]3",
+            "borate_name": "B[OH]4_-",
+            "caustic_additive": {
+                "cation_name": "Na_+",
+                "mw_additive": (40, pyunits.g / pyunits.mol),
+                "moles_cation_per_additive": 1,
+            },
+        }
+        m.fs.unit = unit = BoronRemoval(
+            property_package=m.fs.properties, chemical_mapping_data=cmap
+        )
+        for t, h2o, b_flow in [(0, 100.0, 2e-4), (1, 100.0, 6e-4)]:
+            unit.inlet.pressure[t].fix(101325)
+            unit.inlet.temperature[t].fix(298.15)
+            unit.inlet.flow_mol_phase_comp[t, "Liq", "H2O"].fix(h2o)
+            unit.inlet.flow_mol_phase_comp[t, "Liq", "B[OH]3"].fix(b_flow)
+            unit.inlet.flow_mol_phase_comp[t, "Liq", "B[OH]4_-"].fix(1e-6)
+            unit.inlet.flow_mol_phase_comp[t, "Liq", "Na_+"].fix(1e-6)
+            unit.control_volume.properties_out[t].conc_mol_phase_comp[...]
+            unit.control_volume.properties_out[t].flow_mass_phase_comp[...]
+
+        unit.propogate_initial_state()
+
+        c0 = value(
+            unit.control_volume.properties_out[0].conc_mol_phase_comp["Liq", "B[OH]3"]
+        )
+        c1 = value(
+            unit.control_volume.properties_out[1].conc_mol_phase_comp["Liq", "B[OH]3"]
+        )
+        assert c1 == pytest.approx(3.0 * c0, rel=1e-4)
+        assert value(
+            unit.control_volume.properties_out[1].flow_mass_phase_comp["Liq", "B[OH]3"]
+        ) == pytest.approx(6e-4 * 61.83e-3, rel=1e-9)
+
+    @pytest.mark.unit
+    def test_propogate_initial_state_mass_basis(self):
+        class _DummyVar:
+            def __init__(self, val, fixed=False):
+                self.value = val
+                self._fixed = fixed
+
+            def is_fixed(self):
+                return self._fixed
+
+            def set_value(self, val):
+                self.value = val
+
+            def is_indexed(self):
+                return False
+
+            def is_numeric_type(self):
+                return True
+
+            def __call__(self, exception=True):
+                return self.value
+
+        class _DummyIndexed(dict):
+            def is_indexed(self):
+                return True
+
+            def __setitem__(self, k, v):
+                if isinstance(v, _DummyVar):
+                    super().__setitem__(k, v)
+                else:
+                    self[k].value = v
+
+        class _DummyStateBlock:
+            def __init__(self, mass_flows):
+                self._comps = {
+                    "pressure": _DummyVar(101325.0, fixed=True),
+                    "temperature": _DummyVar(298.15, fixed=True),
+                    "flow_mass_phase_comp": _DummyIndexed(
+                        {
+                            ("Liq", j): _DummyVar(v, fixed=True)
+                            for j, v in mass_flows.items()
+                        }
+                    ),
+                    "flow_mol_phase_comp": _DummyIndexed(
+                        {("Liq", j): _DummyVar(0.0) for j in mass_flows}
+                    ),
+                    "flow_vol_phase": _DummyIndexed({"Liq": _DummyVar(0.0)}),
+                    "mole_frac_phase_comp": _DummyIndexed(
+                        {("Liq", j): _DummyVar(0.0) for j in mass_flows}
+                    ),
+                    "mass_frac_phase_comp": _DummyIndexed(
+                        {("Liq", j): _DummyVar(0.0) for j in mass_flows}
+                    ),
+                    "conc_mol_phase_comp": _DummyIndexed(
+                        {("Liq", j): _DummyVar(0.0) for j in mass_flows}
+                    ),
+                    "conc_mass_phase_comp": _DummyIndexed(
+                        {("Liq", j): _DummyVar(0.0) for j in mass_flows}
+                    ),
+                }
+                self.flow_mass_phase_comp = self._comps["flow_mass_phase_comp"]
+                self.mw_comp = {"H2O": 0.018, "B[OH]3": 0.06183}
+
+            def define_state_vars(self):
+                return {
+                    "pressure": self._comps["pressure"],
+                    "temperature": self._comps["temperature"],
+                    "flow_mass_phase_comp": self._comps["flow_mass_phase_comp"],
+                }
+
+            def is_property_constructed(self, name):
+                return name in self._comps
+
+            def component(self, name):
+                return self._comps[name]
+
+        class _DummyMeta:
+            def get_derived_units(self, qty):
+                return {
+                    "amount": pyunits.mol,
+                    "length": pyunits.m,
+                    "mass": pyunits.kg,
+                }[qty]
+
+        class _DummyPropPkg:
+            component_list = ["H2O", "B[OH]3"]
+
+            def get_metadata(self):
+                return _DummyMeta()
+
+        class _DummyCV:
+            def __init__(self, pin, pout):
+                self.properties_in = {0: pin}
+                self.properties_out = {0: pout}
+
+        class _DummyConfig:
+            property_package = _DummyPropPkg()
+
+        class _DummyUnit:
+            config = _DummyConfig()
+
+        pin = _DummyStateBlock({"H2O": 1.8, "B[OH]3": 0.06183})
+        del pin._comps["flow_mol_phase_comp"]
+        pout = _DummyStateBlock({"H2O": 0.0, "B[OH]3": 0.0})
+        for v in pout.component("flow_mass_phase_comp").values():
+            v._fixed = False
+        unit = _DummyUnit()
+        unit.control_volume = _DummyCV(pin, pout)
+
+        # Call unbound method directly — must never access flow_mol_phase_comp on pin
+        BoronRemovalData.propogate_initial_state(unit)
+
+        assert pout.component("flow_mol_phase_comp")[
+            ("Liq", "H2O")
+        ].value == pytest.approx(100.0)
+        assert pout.component("flow_mol_phase_comp")[
+            ("Liq", "B[OH]3")
+        ].value == pytest.approx(1.0)
+        assert pout.component("flow_vol_phase")["Liq"].value == pytest.approx(
+            (1.8 + 0.06183) / 1000.0
+        )
+        assert pout.component("mole_frac_phase_comp")[
+            ("Liq", "B[OH]3")
+        ].value == pytest.approx(1.0 / 101.0)
+        assert pout.component("mass_frac_phase_comp")[
+            ("Liq", "B[OH]3")
+        ].value == pytest.approx(0.06183 / (1.8 + 0.06183))

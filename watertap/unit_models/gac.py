@@ -20,6 +20,7 @@ from pyomo.environ import (
     Suffix,
     NonNegativeReals,
     PositiveIntegers,
+    value,
     units as pyunits,
     check_optimal_termination,
 )
@@ -277,6 +278,15 @@ class GACData(InitializationMixin, UnitModelBlockData):
         ):
             raise ConfigurationError(
                 "If the isothermal assumption is used then the energy balance type must be none"
+            )
+        if (
+            self.config.add_trapezoidal_effluent_approximation
+            and self.config.finite_elements_ss_approximation < 2
+        ):
+            raise ConfigurationError(
+                "'finite_elements_ss_approximation' must be >= 2 when "
+                "'add_trapezoidal_effluent_approximation' is True, "
+                f"got {self.config.finite_elements_ss_approximation}"
             )
 
     # ---------------------------------------------------------------------
@@ -992,6 +1002,21 @@ class GACData(InitializationMixin, UnitModelBlockData):
         """
         init_log = idaeslog.getInitLogger(self.name, outlvl, tag="unit")
         solve_log = idaeslog.getSolveLogger(self.name, outlvl, tag="unit")
+        if self.config.add_trapezoidal_effluent_approximation:
+            if value(self.elements_ss_approx) < 2:
+                raise ConfigurationError(
+                    "'elements_ss_approx' must be >= 2 when "
+                    "'add_trapezoidal_effluent_approximation' is True, "
+                    f"got {value(self.elements_ss_approx)}"
+                )
+            if self.conc_ratio_replace.is_fixed() and value(
+                self.conc_ratio_replace
+            ) < value(self.conc_ratio_start_breakthrough):
+                raise ConfigurationError(
+                    f"'conc_ratio_replace' ({value(self.conc_ratio_replace)}) must be >= "
+                    f"'conc_ratio_start_breakthrough' ({value(self.conc_ratio_start_breakthrough)})"
+                )
+
         # set solver options
         opt = get_solver(solver, optarg)
 
@@ -1379,22 +1404,38 @@ class GACData(InitializationMixin, UnitModelBlockData):
         # ---------------------------------------------------------------------
         # get scaling factors for target species and water to use for other variables
 
+        if self.flow_basis == MaterialFlowBasis.molar:
+            flow_prop = "flow_mol_phase_comp"
+            default_sf_solute = 1e4
+            default_sf_solvent = 1e-3
+        else:
+            flow_prop = "flow_mass_phase_comp"
+            default_sf_solute = 1e5
+            default_sf_solvent = 1e-1
+
+        sf_solute_dict = {}
         for j in self.target_species:
-            sf_solute = iscale.get_scaling_factor(
-                self.process_flow.properties_in[0].flow_mol_phase_comp["Liq", j],
-                default=1e4,  # default based on typical concentration for treatment
+            sf_solute_dict[j] = iscale.get_scaling_factor(
+                getattr(self.process_flow.properties_in[0], flow_prop)["Liq", j],
+                default=default_sf_solute,  # default based on typical concentration for treatment
                 warning=True,
             )
+        sf_solute = min(sf_solute_dict.values(), default=default_sf_solute)
 
+        sf_solvent_dict = {}
         for j in self.config.property_package.solvent_set:
-            sf_solvent = iscale.get_scaling_factor(
-                self.process_flow.properties_in[0].flow_mol_phase_comp["Liq", j],
-                default=1e-3,  # default based on typical concentration for treatment
+            sf_solvent_dict[j] = iscale.get_scaling_factor(
+                getattr(self.process_flow.properties_in[0], flow_prop)["Liq", j],
+                default=default_sf_solvent,  # default based on typical concentration for treatment
                 warning=True,
             )
+        sf_solvent = min(sf_solvent_dict.values(), default=default_sf_solvent)
 
-        # sf_volume based on magnitude of 0.018 water mw and 1000 dens
-        sf_volume = sf_solvent * (100 / 0.01)
+        # sf_volume based on magnitude of 0.018 water mw and 1000 dens (molar) or 1000 dens (mass)
+        if self.flow_basis == MaterialFlowBasis.molar:
+            sf_volume = sf_solvent * (100 / 0.01)
+        else:
+            sf_volume = sf_solvent * 1000
         sf_conc = sf_solute / sf_volume
 
         # ---------------------------------------------------------------------
@@ -1402,21 +1443,24 @@ class GACData(InitializationMixin, UnitModelBlockData):
 
         for j in self.target_species:
             iscale.set_scaling_factor(
-                self.process_flow.properties_out[0].flow_mol_phase_comp["Liq", j],
-                10 * sf_solute,
+                getattr(self.process_flow.properties_out[0], flow_prop)["Liq", j],
+                10 * sf_solute_dict[j],
             )
 
         for j in self.inert_species:
             iscale.set_scaling_factor(
-                self.gac_removed[0].flow_mol_phase_comp["Liq", j],
+                getattr(self.gac_removed[0], flow_prop)["Liq", j],
                 1,
             )  # ensure lower concentration of zero flow components, below zero tol
 
-        # dens stays at 1000 even though water flow is zero, using sf based on 0.1 assumed mw and 1000 dens
+        # dens stays at 1000 even though water flow is zero, using sf based on 0.1 assumed mw and 1000 dens (molar) or 1000 dens (mass)
         if self.gac_removed[0].is_property_constructed("flow_vol_phase"):
+            vol_factor = (
+                (1000 / 0.1) if self.flow_basis == MaterialFlowBasis.molar else 1000
+            )
             iscale.set_scaling_factor(
                 self.gac_removed[0].flow_vol_phase["Liq"],
-                sf_solute * (1000 / 0.1),
+                sf_solute * vol_factor,
             )
 
         # ---------------------------------------------------------------------

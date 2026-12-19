@@ -653,7 +653,7 @@ class IonExchangeODData(InitializationMixin, UnitModelBlockData):
             self.langmuir = Var(
                 self.target_ion_set,
                 initialize=0.5,  # La < 1 is favorable isotherm
-                bounds=(0, 1.1),
+                bounds=(1e-6, 1 - 1e-6),
                 units=pyunits.dimensionless,
                 doc="Langmuir isotherm coefficient",
             )
@@ -744,7 +744,7 @@ class IonExchangeODData(InitializationMixin, UnitModelBlockData):
 
             self.freundlich_n = Var(
                 initialize=1.5,
-                bounds=(0, None),
+                bounds=(1 + 1e-6, None),
                 units=pyunits.dimensionless,
                 doc="Freundlich isotherm exponent",
             )
@@ -1200,6 +1200,36 @@ class IonExchangeODData(InitializationMixin, UnitModelBlockData):
         """
         init_log = idaeslog.getInitLogger(self.name, outlvl, tag="unit")
         solve_log = idaeslog.getSolveLogger(self.name, outlvl, tag="unit")
+
+        if self.config.isotherm == IsothermType.langmuir:
+            for j in self.target_ion_set:
+                if self.langmuir[j].is_fixed():
+                    la_val = self.langmuir[j].value
+                    if la_val is None or not (0 < la_val < 1):
+                        raise ConfigurationError(
+                            f"Langmuir isotherm coefficient 'langmuir[{j}]' must be "
+                            f"strictly between 0 and 1 for a favorable isotherm, got {la_val}."
+                        )
+
+        if self.config.isotherm == IsothermType.freundlich:
+            if self.freundlich_n.is_fixed():
+                n_val = self.freundlich_n.value
+                if n_val is None or n_val <= 1:
+                    raise ConfigurationError(
+                        "Freundlich isotherm exponent 'freundlich_n' must be > 1 "
+                        f"for the Clark breakthrough model, got {n_val}."
+                    )
+            c_min = self.c_trap_min.value
+            if c_min is None or c_min <= 0:
+                raise ConfigurationError(f"'c_trap_min' must be > 0, got {c_min}.")
+            for j in self.target_ion_set:
+                if self.c_norm[j].is_fixed():
+                    cn_val = self.c_norm[j].value
+                    if cn_val is None or cn_val < c_min:
+                        raise ConfigurationError(
+                            f"Breakthrough concentration 'c_norm[{j}]' ({cn_val}) "
+                            f"must be >= 'c_trap_min' ({c_min})."
+                        )
 
         opt = get_solver(solver, optarg)
 
