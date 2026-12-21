@@ -230,7 +230,7 @@ def test_breakdowns():
 @pytest.mark.component
 def test_plot_LCOW_and_SEC_breakdowns():
 
-    m, _ = lsrro.run_lsrro_case(number_of_stages=3, quick_start=True)
+    m, _ = lsrro.main()
 
     here = os.path.dirname(__file__)
 
