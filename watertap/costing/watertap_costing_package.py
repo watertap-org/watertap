@@ -14,14 +14,17 @@ from typing import ClassVar
 
 import pyomo.environ as pyo
 from pyomo.core.base.units_container import InconsistentUnitsError
+from pyomo.common.config import ConfigValue
 
 from pyomo.util.calc_var_value import calculate_variable_from_constraint
 from pyomo.core.expr.visitor import identify_variables
 
 from idaes.core.base.costing_base import register_idaes_currency_units
+from pyomo.core.base.units_container import _PyomoUnit
 from idaes.core import declare_process_block_class, UnitModelBlockData
 from idaes.core.base.costing_base import FlowsheetCostingBlockData
 from idaes.models.unit_models import Mixer, HeatExchanger, Heater, CSTR
+from idaes.core.util.exceptions import ConfigurationError
 
 import idaes.logger as idaeslog
 
@@ -30,6 +33,7 @@ from watertap.costing.unit_models.mixer import cost_mixer
 from watertap.costing.unit_models.heat_exchanger import cost_heat_exchanger
 from watertap.costing.unit_models.cstr import cost_cstr
 from watertap.costing.unit_models.heater_chiller import cost_heater_chiller
+from .util import plot_LCOW_breakdown, plot_SEC_breakdown
 
 _log = idaeslog.getLogger(__name__)
 
@@ -46,6 +50,31 @@ class WaterTAPCostingBlockData(FlowsheetCostingBlockData):
     and for anonymous expressions in flow costs.
     """
 
+    CONFIG = FlowsheetCostingBlockData.CONFIG()
+    CONFIG.declare(
+        "base_currency",
+        ConfigValue(
+            default=None,
+            domain=str,
+            doc="Base currency units. If not provided, default it is USD_2018.",
+        ),
+    )
+    CONFIG.declare(
+        "base_currency_year",
+        ConfigValue(
+            default=None,
+            domain=int,
+            doc="Base year for currency units. If not provided, default is 2018.",
+        ),
+    )
+    CONFIG.declare(
+        "base_period",
+        ConfigValue(
+            default=None,
+            doc="Base period for operating costs. If not provided, default is year.",
+        ),
+    )
+
     # Define default mapping of costing methods to unit models
     unit_mapping: ClassVar = {
         Mixer: cost_mixer,
@@ -58,11 +87,205 @@ class WaterTAPCostingBlockData(FlowsheetCostingBlockData):
         # Register currency and conversion rates based on CE Index
         register_idaes_currency_units()
 
-    def set_base_currency_base_period(self):
-        # Set the base year for all costs
-        self.base_currency = pyo.units.USD_2018
-        # Set a base period for all operating costs
-        self.base_period = pyo.units.year
+    @staticmethod
+    def _get_currency_year(currency):
+        # Works for both pyo.units objects and "USD_20XX"/"MUSD_20XX" strings
+        return int(str(currency).split("_")[-1])
+
+    def set_base_currency_and_period(self):
+        self.base_currency = None
+        self.base_currency_year = None
+        self.base_period = None
+
+        cs_def = self._cs_def if "case_study_definition" in self.config else {}
+
+        # Config arguments take priority over the case study definition
+        if (
+            self.config.base_currency_year is not None
+            and self.config.base_currency is not None
+        ):
+            # Check if base currency year is valid and matches the one specified in base_currency_year if available
+            self._check_base_currency_year(self.config.base_currency_year)
+            base_currency_year = self._get_currency_year(self.config.base_currency)
+
+            if self.config.base_currency_year != base_currency_year:
+                raise ValueError(
+                    f"Mismatch between base_currency_year ({self.config.base_currency_year}) and base_currency ({self.config.base_currency})"
+                )
+            self.base_currency = getattr(
+                pyo.units, f"USD_{self.config.base_currency_year}"
+            )
+            self.base_currency_year = self.config.base_currency_year
+            _log.info(f"Setting base_currency from config: {self.base_currency}")
+
+        elif self.config.base_currency_year is not None:
+            self._check_base_currency_year(self.config.base_currency_year)
+            self.base_currency_year = self.config.base_currency_year
+            self.base_currency = getattr(pyo.units, f"USD_{self.base_currency_year}")
+            self.config.base_currency = f"USD_{self.base_currency_year}"
+
+            _log.info(
+                f"Setting base_currency from config argument: {self.config.base_currency}"
+            )
+
+        elif self.config.base_currency is not None:
+            # Get it as USD_20xx
+            base_currency = self._check_base_currency(self.config.base_currency)
+            self.base_currency_year = self._get_currency_year(base_currency)
+            self.config.base_currency_year = self._get_currency_year(base_currency)
+            self.base_currency = base_currency
+            _log.info(
+                f"Setting base_currency from config argument: {self.config.base_currency}"
+            )
+
+        elif "base_currency_year" in cs_def or "base_currency" in cs_def:
+            # Check the case study definition for base_currency definition
+            if "base_currency_year" in cs_def:
+                base_currency_year = int(cs_def["base_currency_year"])
+                self._check_base_currency_year(base_currency_year)
+                self.base_currency_year = base_currency_year
+                self.base_currency = getattr(
+                    pyo.units, f"MUSD_{self.base_currency_year}"
+                )
+
+                if "base_currency" not in cs_def:
+                    _log.info(
+                        f"Setting base_currency from case study yaml: {self.base_currency}"
+                    )
+
+            if "base_currency" in cs_def:
+                base_currency = self._check_base_currency(cs_def["base_currency"])
+                base_currency_year = self._get_currency_year(base_currency)
+
+                if (
+                    self.base_currency_year is not None
+                    and self.base_currency_year != base_currency_year
+                ):
+                    raise ValueError(
+                        f"Mismatch between base_currency ({base_currency}) and base_currency_year ({self.base_currency_year})"
+                    )
+
+                self.base_currency_year = base_currency_year
+                self.base_currency = base_currency
+                _log.info(
+                    f"Setting base_currency from case study yaml: {self.base_currency}"
+                )
+
+            self.config.base_currency = str(self.base_currency)
+            self.config.base_currency_year = self.base_currency_year
+
+        # If the base currency year and base currency is not set in the config or case study, use the default base_currency USD_2018
+        else:
+            _log.info(
+                "Base currency year not specified in config or case_study_definition, using default value: 2018"
+            )
+            self.config.base_currency_year = 2018
+            self.base_currency = pyo.units.USD_2018
+            self.base_currency_year = 2018
+            self.config.base_currency = f"USD_{self.base_currency_year}"
+
+        # Config base period takes priority over the case study definition
+        if self.config.base_period is not None:
+            self.base_period = self._check_base_period(self.config.base_period)
+            _log.info(
+                f"Setting base_period from config: {str.lower(self.config.base_period)}"
+            )
+
+        elif "base_period" in cs_def:
+            self.base_period = self._check_base_period(cs_def["base_period"])
+            # str representation of year is "a"
+            bs_str = "year" if self.base_period == pyo.units.year else self.base_period
+            _log.info(f"Setting base_period from case study yaml: {bs_str}")
+
+        else:
+            _log.info(
+                "Base period not specified in config or case_study_definition, using default value: year"
+            )
+            self.base_period = pyo.units.year
+
+        if self.config.base_period is None:
+            self.config.base_period = (
+                "year" if self.base_period == pyo.units.year else str(self.base_period)
+            )
+
+    def _validate_watertap_costing_config(self):
+        """
+        Validate the configuration of a WaterTAP costing block
+        and set the base_currency and base_period attributes.
+        """
+        self.base_currency = self._check_base_currency(self.base_currency)
+        self.base_period = self._check_base_period(self.base_period)
+
+        expected_units = {
+            "total_capital_cost": self.base_currency,
+            "total_operating_cost": self.base_currency / self.base_period,
+            "electricity_cost": self.base_currency / pyo.units.kWh,
+            "aggregate_capital_cost": self.base_currency,
+        }
+        checks = [
+            (name, getattr(self, name, None), units)
+            for name, units in expected_units.items()
+        ]
+        aggregate_flow_costs = getattr(self, "aggregate_flow_costs", None)
+        if aggregate_flow_costs is not None:
+            for flow, var in aggregate_flow_costs.items():
+                checks.append(
+                    (
+                        f"aggregate_flow_costs[{flow}]",
+                        var,
+                        self.base_currency / self.base_period,
+                    )
+                )
+
+        for name, var, units in checks:
+            if var is None:
+                continue
+            if pyo.units.get_units(var) != pyo.units.get_units(units):
+                raise ConfigurationError(
+                    f"Units of {name} ({pyo.units.get_units(var)}) are not consistent with expected units ({pyo.units.get_units(units)})"
+                    f"\nExpected units are based on the base currency and base period defined at the time of building the costing block."
+                    f"\nEnsure that base currency or base period are not changed after the costing block has been built."
+                )
+
+    @staticmethod
+    def _check_base_currency_year(base_currency_year):
+        if getattr(pyo.units, f"USD_{base_currency_year}", None) is None:
+            raise ConfigurationError(
+                f"Base currency year {base_currency_year} is not supported by the CPI index"
+            )
+
+    @staticmethod
+    def _check_base_currency(base_currency):
+        # Check if the base currency is a valid Pyomo unit
+        if not isinstance(base_currency, _PyomoUnit):
+            # Check if the base currency is given in the format USD_20XX or MUSD_20XX
+            if not isinstance(base_currency, str) or "USD" not in base_currency:
+                raise ConfigurationError(
+                    f'Base currency {base_currency} must be given in Pyomo units input format or in "MUSD_20XX" or "USD_20XX" format'
+                )
+        if getattr(pyo.units, str(base_currency), None) is None:
+            raise ConfigurationError(
+                f"Base currency {base_currency} is not supported by the CPI index"
+            )
+        return getattr(pyo.units, str(base_currency))
+
+    @staticmethod
+    def _check_base_period(base_period):
+        # Check if the base period is a valid Pyomo unit of time
+        if not isinstance(base_period, _PyomoUnit):
+            try:
+                bp = getattr(pyo.units, str.lower(base_period))
+            except AttributeError:
+                raise ConfigurationError(f"{base_period} is not a valid unit.")
+        else:
+            bp = base_period
+
+        if not bp._pint_unit.dimensionality == "[time]":
+            msg = f"base_period configuration must be a unit of time "
+            msg += f"but got {base_period} {bp._pint_unit.dimensionality}."
+            raise ConfigurationError(msg)
+        else:
+            return bp
 
     def add_levelized_cost(
         self, flow_rate, name="levelized_cost", flow_basis=None, flow_basis_units=None
@@ -76,6 +299,7 @@ class WaterTAPCostingBlockData(FlowsheetCostingBlockData):
             flow_basis_units (optional) - denominator units (e.g., m**3, kg, kWh);
                                       when omitted, inferred from flow_rate units unless flow_basis is provided
         """
+        self._validate_watertap_costing_config()
 
         flow_basis, flow_basis_units = self._resolve_flow_basis_and_flow_basis_units(
             flow_rate=flow_rate,
@@ -95,16 +319,20 @@ class WaterTAPCostingBlockData(FlowsheetCostingBlockData):
         }.get(name, f"{name}")
         doc_string = f"{metric_label} based on flow {flow_rate.name}"
 
+        c_units = self.base_currency
+        t_units = self.base_period
+
         self.add_component(
             name,
             pyo.Expression(
-                expr=self.total_annualized_cost / denominator,
+                expr=pyo.units.convert(
+                    self.total_annualized_cost, to_units=c_units / t_units
+                )
+                / denominator,
                 doc=doc_string,
             ),
         )
 
-        c_units = self.base_currency
-        t_units = self.base_period
         levelized_units = c_units / flow_basis_units
         direct_capex_lcows = pyo.Expression(
             pyo.Any,
@@ -166,18 +394,22 @@ class WaterTAPCostingBlockData(FlowsheetCostingBlockData):
                 )
                 capital_cost = pyo.units.convert(u.capital_cost, to_units=c_units)
                 # capital costs w/ recovery factor
-                direct_capex_numerator += (
-                    self.capital_recovery_factor * direct_capital_cost
+                direct_capex_numerator += pyo.units.convert(
+                    self.capital_recovery_factor * direct_capital_cost,
+                    to_units=c_units / t_units,
                 )
-                capex_numerator = self.capital_recovery_factor * (
-                    self.total_investment_factor * capital_cost
+                capex_numerator = pyo.units.convert(
+                    self.capital_recovery_factor
+                    * (self.total_investment_factor * capital_cost),
+                    to_units=c_units / t_units,
                 )
                 indirect_capex_numerator += capex_numerator - direct_capex_numerator
 
                 # maintenance_labor_chemical_operating_cost,
                 # part of total_fixed_operating_cost
-                fixed_opex_numerator += (
-                    self.maintenance_labor_chemical_factor * capital_cost
+                fixed_opex_numerator += pyo.units.convert(
+                    self.maintenance_labor_chemical_factor * capital_cost,
+                    to_units=c_units / t_units,
                 )
             if hasattr(u, "fixed_operating_cost"):
                 fixed_opex_numerator += pyo.units.convert(
@@ -507,6 +739,9 @@ class WaterTAPCostingBlockData(FlowsheetCostingBlockData):
             ),
         )
 
+    def add_SEC(self, flow_rate):
+        self.add_specific_energy_consumption(flow_rate, name="SEC")
+
     def add_electricity_intensity(self, flow_rate, name="electricity_intensity"):
         """
         Add calculation of overall electricity intensity to costing block.
@@ -643,6 +878,8 @@ class WaterTAPCostingBlockData(FlowsheetCostingBlockData):
         The derived class should add constraints for total_capital_cost
         and total_operating_cost
         """
+        self._validate_watertap_costing_config()
+
         self.total_capital_cost = pyo.Var(
             initialize=0,
             doc="Total capital cost of the process",
@@ -660,7 +897,10 @@ class WaterTAPCostingBlockData(FlowsheetCostingBlockData):
         )
 
         self.maintenance_labor_chemical_operating_cost = pyo.Expression(
-            expr=self.maintenance_labor_chemical_factor * self.aggregate_capital_cost,
+            expr=pyo.units.convert(
+                self.maintenance_labor_chemical_factor * self.aggregate_capital_cost,
+                to_units=self.base_currency / self.base_period,
+            ),
             doc="Maintenance-labor-chemical operating cost",
         )
 
@@ -685,16 +925,22 @@ class WaterTAPCostingBlockData(FlowsheetCostingBlockData):
 
         self.total_operating_cost_constraint = pyo.Constraint(
             expr=self.total_operating_cost
-            == (self.total_fixed_operating_cost + self.total_variable_operating_cost),
+            == pyo.units.convert(
+                self.total_fixed_operating_cost + self.total_variable_operating_cost,
+                to_units=self.base_currency / self.base_period,
+            ),
             doc="Total operating cost of process per operating period",
         )
 
         self.total_annualized_cost = pyo.Expression(
             expr=(
                 self.total_capital_cost * self.capital_recovery_factor
-                + self.total_operating_cost
+                + pyo.units.convert(
+                    self.total_operating_cost,
+                    to_units=self.base_currency / pyo.units.year,
+                )
             ),
-            doc="Total annualized cost of operation",
+            doc="Total annualized cost of operation [cost/year]",
         )
 
     def build_global_params(self):
@@ -704,7 +950,7 @@ class WaterTAPCostingBlockData(FlowsheetCostingBlockData):
         """
 
         self.register_currency_definitions()
-        self.set_base_currency_base_period()
+        self.set_base_currency_and_period()
 
         self.utilization_factor = pyo.Var(
             initialize=0.9,
@@ -726,7 +972,7 @@ class WaterTAPCostingBlockData(FlowsheetCostingBlockData):
         )
 
         self.plant_lifetime = pyo.Var(
-            initialize=30, units=self.base_period, doc="Plant lifetime"
+            initialize=30, units=pyo.units.year, doc="Plant lifetime"
         )
 
         self.wacc = pyo.Var(
@@ -852,6 +1098,7 @@ class WaterTAPCostingBlockData(FlowsheetCostingBlockData):
         Args:
             None
         """
+        self._validate_watertap_costing_config()
         super().aggregate_costs()
         c_units = self.base_currency
 
@@ -899,10 +1146,18 @@ class WaterTAPCostingBlockData(FlowsheetCostingBlockData):
             # all other cases are handled in the base class
             super().register_flow_type(flow_type, cost)
 
+    def plot_LCOW_breakdown(self, **kwargs):
+        return plot_LCOW_breakdown(self, _log, **kwargs)
+
+    def plot_SEC_breakdown(self, **kwargs):
+        return plot_SEC_breakdown(self, _log, **kwargs)
+
 
 @declare_process_block_class("WaterTAPCosting")
 class WaterTAPCostingData(WaterTAPCostingBlockData):
     def build_global_params(self):
+
+        super().build_global_params()
 
         # Build flowsheet level costing components
         # These are the global parameters
@@ -911,13 +1166,18 @@ class WaterTAPCostingData(WaterTAPCostingBlockData):
             doc="Total investment factor [investment cost/equipment cost]",
             units=pyo.units.dimensionless,
         )
+        # 0.03 is an annual fraction; convert it to the selected base period
         self.maintenance_labor_chemical_factor = pyo.Var(
-            initialize=0.03,
-            doc="Maintenance-labor-chemical factor [fraction of equipment cost/year]",
-            units=pyo.units.year**-1,
+            initialize=0.03
+            * pyo.value(
+                pyo.units.convert(pyo.units.year**-1, to_units=self.base_period**-1)
+            ),
+            doc="Maintenance-labor-chemical factor [fraction of equipment cost/base period]",
+            units=self.base_period**-1,
         )
 
-        super().build_global_params()
+        self.fix_all_vars()
+        self.capital_recovery_factor.unfix()
 
 
 @declare_process_block_class("WaterTAPCostingDetailed")
@@ -928,6 +1188,11 @@ class WaterTAPCostingDetailedData(WaterTAPCostingBlockData):
         Unit-specific parameters will be added as sub-Blocks on a case-by-case
         basis as a unit of that type is costed.
         """
+        super().build_global_params()
+
+        annual_to_base_period = pyo.value(
+            pyo.units.convert(pyo.units.year**-1, to_units=self.base_period**-1)
+        )
 
         # Costing factors
         self.land_cost_percent_FCI = pyo.Var(
@@ -943,7 +1208,7 @@ class WaterTAPCostingDetailedData(WaterTAPCostingBlockData):
         self.salaries_percent_FCI = pyo.Var(
             units=1 / self.base_period,
             doc="Salaries as % FCI",
-            initialize=0.001 * (0.03 / 0.0149),
+            initialize=0.001 * (0.03 / 0.0149) * annual_to_base_period,
         )
         self.benefit_percent_of_salary = pyo.Var(
             units=pyo.units.dimensionless,
@@ -953,17 +1218,17 @@ class WaterTAPCostingDetailedData(WaterTAPCostingBlockData):
         self.maintenance_costs_percent_FCI = pyo.Var(
             units=1 / self.base_period,
             doc="Maintenance and contingency costs as % FCI",
-            initialize=0.008 * (0.03 / 0.0149),
+            initialize=0.008 * (0.03 / 0.0149) * annual_to_base_period,
         )
         self.laboratory_fees_percent_FCI = pyo.Var(
             units=1 / self.base_period,
             doc="Laboratory fees as % FCI",
-            initialize=0.003 * (0.03 / 0.0149),
+            initialize=0.003 * (0.03 / 0.0149) * annual_to_base_period,
         )
         self.insurance_and_taxes_percent_FCI = pyo.Var(
             units=1 / self.base_period,
             doc="Insurance and taxes as % FCI",
-            initialize=0.002 * (0.03 / 0.0149),
+            initialize=0.002 * (0.03 / 0.0149) * annual_to_base_period,
         )
 
         self.total_investment_factor = pyo.Expression(
@@ -972,15 +1237,19 @@ class WaterTAPCostingDetailedData(WaterTAPCostingBlockData):
         )
 
         self.maintenance_labor_chemical_factor = pyo.Expression(
-            expr=self.salaries_percent_FCI
-            + self.benefit_percent_of_salary * self.salaries_percent_FCI
-            + self.maintenance_costs_percent_FCI
-            + self.laboratory_fees_percent_FCI
-            + self.insurance_and_taxes_percent_FCI,
-            doc="Maintenance-labor-chemical factor [fraction of equipment cost/year]",
+            expr=pyo.units.convert(
+                self.salaries_percent_FCI
+                + self.benefit_percent_of_salary * self.salaries_percent_FCI
+                + self.maintenance_costs_percent_FCI
+                + self.laboratory_fees_percent_FCI
+                + self.insurance_and_taxes_percent_FCI,
+                to_units=1 / self.base_period,
+            ),
+            doc="Maintenance-labor-chemical factor [fraction of equipment cost/base period]",
         )
 
-        super().build_global_params()
+        self.fix_all_vars()
+        self.capital_recovery_factor.unfix()
 
     def build_process_costs(self):
         """
@@ -1023,3 +1292,16 @@ class WaterTAPCostingDetailedData(WaterTAPCostingBlockData):
             expr=self.insurance_and_taxes_percent_FCI * self.aggregate_capital_cost,
             doc="Insurance and taxes costs - based on aggregate capital costs",
         )
+
+    def cost_process(self):
+        """
+        This method constructs the process-level costing components based on
+        the registered unit operations and flows.
+
+        This first aggregates the costs from all the registered units and
+        flows, and then calls the build_process_costs method from the
+        associated costing package.
+        """
+
+        self.aggregate_costs()
+        self.build_process_costs()
