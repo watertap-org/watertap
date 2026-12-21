@@ -10,15 +10,118 @@
 # "https://github.com/watertap-org/watertap/"
 #################################################################################
 
+import os
 import pytest
+import re
 
 from pyomo.util.check_units import assert_units_consistent
 import pyomo.environ as pyo
 from pyomo.core.base.units_container import InconsistentUnitsError
 import idaes.core as idc
+from idaes.core.util.exceptions import ConfigurationError
 
 from watertap.costing.watertap_costing_package import WaterTAPCosting
 import watertap.flowsheets.lsrro.lsrro as lsrro
+
+
+@pytest.mark.component
+def test_watertap_costing_config():
+    m = pyo.ConcreteModel()
+    m.fs = idc.FlowsheetBlock(dynamic=False)
+    m.fs.costing = WaterTAPCosting()
+
+    m.fs.costing.cost_process()
+
+    # Assert default base currency and period
+    assert m.fs.costing.config.base_currency_year == 2018
+    assert m.fs.costing.base_currency == pyo.units.USD_2018
+    assert m.fs.costing.config.base_period == "year"
+    assert m.fs.costing.base_period == pyo.units.year
+
+    # Test invalid base currency year
+    with pytest.raises(
+        ConfigurationError,
+        match="Base currency year 1901 is not supported by the CPI index",
+    ):
+        m = pyo.ConcreteModel()
+        m.fs = idc.FlowsheetBlock(dynamic=False)
+        m.fs.costing = WaterTAPCosting(base_currency_year=1901)
+
+    # Test invalid base period units
+    with pytest.raises(
+        ConfigurationError,
+        match="pierogis is not a valid unit.",
+    ):
+        m = pyo.ConcreteModel()
+        m.fs = idc.FlowsheetBlock(dynamic=False)
+        m.fs.costing = WaterTAPCosting(base_period="pierogis")
+
+    # Test base period with a unit of mass instead of time
+    with pytest.raises(
+        ConfigurationError,
+        match=re.escape(
+            "base_period configuration must be a unit of time but got kilogram [mass]."
+        ),
+    ):
+        m = pyo.ConcreteModel()
+        m.fs = idc.FlowsheetBlock(dynamic=False)
+        m.fs.costing = WaterTAPCosting(base_period="kilogram")
+
+    # If user called internal validation, the base currency and period should be set correctly based on config arguments or the case study yml definition
+    m = pyo.ConcreteModel()
+    m.fs = idc.FlowsheetBlock(dynamic=False)
+    m.fs.costing = WaterTAPCosting(base_currency_year=2000, base_period="year")
+
+    m.fs.costing._validate_watertap_costing_config()
+    assert m.fs.costing.base_currency == pyo.units.USD_2000
+    assert m.fs.costing.base_period == pyo.units.year
+
+    # Test units for total capital cost, total operating cost, electricity cost, plant lifetime, capital recovery factor, and maintenance labor chemical factor
+    m = pyo.ConcreteModel()
+    m.fs = idc.FlowsheetBlock(dynamic=False)
+    m.fs.costing = WaterTAPCosting(base_currency_year=2009, base_period="month")
+    m.fs.costing.cost_process()
+
+    assert m.fs.costing.config.base_currency_year == 2009
+    assert m.fs.costing.base_currency == pyo.units.USD_2009
+    assert m.fs.costing.config.base_period == "month"
+    assert m.fs.costing.base_period == pyo.units.month
+
+    assert pyo.units.get_units(m.fs.costing.total_capital_cost) == pyo.units.get_units(
+        pyo.units.USD_2009
+    )
+    assert pyo.units.get_units(
+        m.fs.costing.total_operating_cost
+    ) == pyo.units.get_units(pyo.units.USD_2009 / pyo.units.month)
+    assert pyo.units.get_units(m.fs.costing.electricity_cost) == pyo.units.get_units(
+        pyo.units.USD_2009 / pyo.units.kWh
+    )
+    assert pyo.units.get_units(m.fs.costing.plant_lifetime) == pyo.units.get_units(
+        pyo.units.year
+    )
+    assert pyo.units.get_units(
+        m.fs.costing.capital_recovery_factor
+    ) == pyo.units.get_units(pyo.units.year**-1)
+    assert pyo.units.get_units(
+        m.fs.costing.maintenance_labor_chemical_factor
+    ) == pyo.units.get_units(pyo.units.month**-1)
+
+    # Test that Configuration Error is raised when changing base currency after build
+    with pytest.raises(
+        ConfigurationError,
+        match=re.escape(
+            "Units of total_capital_cost (USD_2018) are not consistent with expected units (USD_2020)"
+            "\nExpected units are based on the base currency and base period defined at the time of building the costing block."
+            "\nEnsure that base currency or base period are not changed after the costing block has been built."
+        ),
+    ):
+        m = pyo.ConcreteModel()
+        m.fs = idc.FlowsheetBlock(dynamic=False)
+        m.fs.costing = WaterTAPCosting()
+        m.fs.costing.cost_process()
+
+        m.fs.costing.base_currency = pyo.units.USD_2020
+        m.fs.costing.add_LCOW(10 * pyo.units.m**3 / pyo.units.s)
 
 
 @pytest.mark.component
@@ -224,6 +327,78 @@ def test_breakdowns():
         sum(m.fs.costing.specific_electrical_carbon_intensity_component.values())
     )
     assert pytest.approx(seci) == summed_seci
+
+
+@pytest.mark.component
+def test_plot_LCOW_and_SEC_breakdowns():
+
+    m, _ = lsrro.main()
+
+    here = os.path.dirname(__file__)
+
+    for rel in [False, True]:
+
+        _, _ = m.fs.costing.plot_SEC_breakdown(relative=rel, close_fig=True)
+        assert not os.path.isfile(f"{here}/test_sec_breakdown.png")
+
+        _, _ = m.fs.costing.plot_SEC_breakdown(
+            relative=rel, save_as=f"{here}/test_sec_breakdown", close_fig=True
+        )
+        assert os.path.isfile(f"{here}/test_sec_breakdown.png")
+        os.remove(f"{here}/test_sec_breakdown.png")
+
+        for aggregate_units in [True, False]:
+            for separate_flows in [True, False]:
+
+                _, _ = m.fs.costing.plot_LCOW_breakdown(
+                    relative=rel,
+                    aggregate_units=aggregate_units,
+                    separate_flows=separate_flows,
+                    close_fig=True,
+                )
+                assert not os.path.isfile(f"{here}/test_breakdown.png")
+
+                _, _ = m.fs.costing.plot_LCOW_breakdown(
+                    relative=rel,
+                    aggregate_units=aggregate_units,
+                    separate_flows=separate_flows,
+                    save_as=f"{here}/test_breakdown",
+                    close_fig=True,
+                )
+                assert os.path.isfile(f"{here}/test_breakdown.png")
+                os.remove(f"{here}/test_breakdown.png")
+
+
+@pytest.mark.component
+def test_breakdowns_with_no_unit():
+    m = lsrro.build()
+
+    m.fs.BoosterPumps[:].control_volume.work[0.0].value = 42e6
+    m.fs.EnergyRecoveryDevices[:].control_volume.work[0.0].value = -42e6
+    m.fs.electricity_flow_with_no_unit = pyo.Var(units=pyo.units.kW, initialize=1234)
+
+    m.fs.costing.cost_flow(m.fs.electricity_flow_with_no_unit, "electricity")
+
+    m.fs.costing.add_flow_component_breakdown(
+        "electricity",
+        "electricity",
+        m.fs.product.properties[0].flow_vol,
+        period=pyo.units.year,
+    )
+    assert hasattr(m.fs.costing, "electricity_component")
+    assert (
+        "fs.electricity_flow_with_no_unit"
+        in m.fs.costing.electricity_component.index_set()
+    )
+
+    m.fs.costing.add_flow_component_breakdown(
+        "electricity",
+        "biff",
+        m.fs.product.properties[0].flow_vol,
+        period=pyo.units.millisecond,
+    )
+    assert hasattr(m.fs.costing, "biff_component")
+    assert "fs.electricity_flow_with_no_unit" in m.fs.costing.biff_component.index_set()
 
 
 @pytest.mark.component
