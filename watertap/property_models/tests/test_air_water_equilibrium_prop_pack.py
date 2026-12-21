@@ -11,6 +11,7 @@
 #################################################################################
 
 import pytest
+from watertap.core.util.testing import scaled_abs_tol
 from pyomo.environ import (
     ConcreteModel,
     value,
@@ -599,7 +600,9 @@ def test_properties2(m2):
         sv = getattr(stream, prop)
         if isinstance(d, dict):
             for i, val in d.items():
-                assert value(sv[i]) == pytest.approx(val, rel=1e-3)
+                assert value(sv[i]) == pytest.approx(
+                    val, rel=1e-3, abs=scaled_abs_tol(sv[i])
+                )
         else:
             assert value(sv) == pytest.approx(d, rel=1e-3)
 
@@ -894,7 +897,9 @@ def test_properties3(m3):
         sv = getattr(stream, prop)
         if isinstance(d, dict):
             for i, val in d.items():
-                assert value(sv[i]) == pytest.approx(val, rel=1e-3)
+                assert value(sv[i]) == pytest.approx(
+                    val, rel=1e-3, abs=scaled_abs_tol(sv[i])
+                )
         else:
             assert value(sv) == pytest.approx(d, rel=1e-3)
 

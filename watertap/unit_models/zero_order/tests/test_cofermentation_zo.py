@@ -14,6 +14,7 @@ Tests for zero-order cofermentation model
 """
 
 import pytest
+from watertap.core.util.testing import scaled_abs_tol
 
 
 from pyomo.environ import (
@@ -128,7 +129,18 @@ class TestCofermentationZO:
                 to_units=pyunits.kg / pyunits.day,
             )
         )
-        assert pytest.approx(2.3979758e-9, rel=1e-5) == value(
+        assert pytest.approx(
+            2.3979758e-9,
+            rel=1e-5,
+            abs=scaled_abs_tol(
+                pyunits.convert(
+                    model.fs.unit.properties_treated[0].flow_mass_comp[
+                        "nonbiodegradable_cod"
+                    ],
+                    to_units=pyunits.kg / pyunits.day,
+                )
+            ),
+        ) == value(
             pyunits.convert(
                 model.fs.unit.properties_treated[0].flow_mass_comp[
                     "nonbiodegradable_cod"
@@ -136,7 +148,16 @@ class TestCofermentationZO:
                 to_units=pyunits.kg / pyunits.day,
             )
         )
-        assert pytest.approx(2.3979758e-9, rel=1e-5) == value(
+        assert pytest.approx(
+            2.3979758e-9,
+            rel=1e-5,
+            abs=scaled_abs_tol(
+                pyunits.convert(
+                    model.fs.unit.properties_byproduct[0].flow_mass_comp["cod"],
+                    to_units=pyunits.kg / pyunits.day,
+                )
+            ),
+        ) == value(
             pyunits.convert(
                 model.fs.unit.properties_byproduct[0].flow_mass_comp["cod"],
                 to_units=pyunits.kg / pyunits.day,

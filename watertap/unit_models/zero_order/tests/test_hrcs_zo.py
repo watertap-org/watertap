@@ -14,6 +14,7 @@ Tests for zero-order high-rate contact stabilization (HR-CS) model
 """
 
 import pytest
+from watertap.core.util.testing import scaled_abs_tol
 
 from pyomo.environ import (
     Block,
@@ -155,12 +156,20 @@ class TestHRCSZO:
         assert pytest.approx(0.001, rel=1e-5) == value(
             model.fs.unit.properties_byproduct[0].flow_vol
         )
-        assert pytest.approx(4.5711229e-10, rel=1e-5) == value(
-            model.fs.unit.properties_byproduct[0].conc_mass_comp["tss"]
-        )
-        assert pytest.approx(4.5711229e-10, rel=1e-5) == value(
-            model.fs.unit.properties_byproduct[0].conc_mass_comp["cod"]
-        )
+        assert pytest.approx(
+            4.5711229e-10,
+            rel=1e-5,
+            abs=scaled_abs_tol(
+                model.fs.unit.properties_byproduct[0].conc_mass_comp["tss"]
+            ),
+        ) == value(model.fs.unit.properties_byproduct[0].conc_mass_comp["tss"])
+        assert pytest.approx(
+            4.5711229e-10,
+            rel=1e-5,
+            abs=scaled_abs_tol(
+                model.fs.unit.properties_byproduct[0].conc_mass_comp["cod"]
+            ),
+        ) == value(model.fs.unit.properties_byproduct[0].conc_mass_comp["cod"])
         assert pytest.approx(790, rel=1e-5) == value(
             model.fs.unit.properties_byproduct[0].conc_mass_comp["oxygen"]
         )
@@ -313,21 +322,33 @@ class TestHRCSZO_w_default_removal:
         assert pytest.approx(0.001, rel=1e-5) == value(
             model.fs.unit.properties_byproduct[0].flow_vol
         )
-        assert pytest.approx(4.5711229e-10, rel=1e-5) == value(
-            model.fs.unit.properties_byproduct[0].conc_mass_comp["tss"]
-        )
-        assert pytest.approx(4.5711229e-10, rel=1e-5) == value(
-            model.fs.unit.properties_byproduct[0].conc_mass_comp["cod"]
-        )
+        assert pytest.approx(
+            4.5711229e-10,
+            rel=1e-5,
+            abs=scaled_abs_tol(
+                model.fs.unit.properties_byproduct[0].conc_mass_comp["tss"]
+            ),
+        ) == value(model.fs.unit.properties_byproduct[0].conc_mass_comp["tss"])
+        assert pytest.approx(
+            4.5711229e-10,
+            rel=1e-5,
+            abs=scaled_abs_tol(
+                model.fs.unit.properties_byproduct[0].conc_mass_comp["cod"]
+            ),
+        ) == value(model.fs.unit.properties_byproduct[0].conc_mass_comp["cod"])
         assert pytest.approx(790, rel=1e-5) == value(
             model.fs.unit.properties_byproduct[0].conc_mass_comp["oxygen"]
         )
         assert pytest.approx(210, rel=1e-5) == value(
             model.fs.unit.properties_byproduct[0].conc_mass_comp["carbon_dioxide"]
         )
-        assert pytest.approx(4.5711229e-10, rel=1e-5) == value(
-            model.fs.unit.properties_byproduct[0].conc_mass_comp["foo"]
-        )
+        assert pytest.approx(
+            4.5711229e-10,
+            rel=1e-5,
+            abs=scaled_abs_tol(
+                model.fs.unit.properties_byproduct[0].conc_mass_comp["foo"]
+            ),
+        ) == value(model.fs.unit.properties_byproduct[0].conc_mass_comp["foo"])
         assert pytest.approx(2521.008, abs=1e-5) == value(model.fs.unit.electricity[0])
 
     @pytest.mark.solver

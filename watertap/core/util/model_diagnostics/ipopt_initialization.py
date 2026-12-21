@@ -39,7 +39,9 @@ def assert_no_initialization_perturbation(blk, optarg=None, solver=None):
     ):
         raise ValueError(f"Solver {solver.name} is not supported")
 
-    options = solver.options
+    options = dict(
+        solver.options.items()
+    )  # plain dict: v2 options.get() ignores defaults
     bound_push = options.get("bound_push", 1e-2)
     bound_frac = options.get("bound_frac", 1e-2)
     bound_relax_factor = options.get("bound_relax_factor", 1e-8)

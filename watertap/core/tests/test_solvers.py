@@ -12,8 +12,8 @@
 import pytest
 
 from watertap.core.solvers import get_solver
-import watertap_solvers
 
 
 def test_get_solver_returns_expected_default():
-    assert get_solver().__class__ is watertap_solvers.IpoptWaterTAP
+    # ipopt_v2_with_lin_fixes: default solver is ipopt_v2 instead of IpoptWaterTAP
+    assert get_solver().name == "ipopt"

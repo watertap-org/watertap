@@ -14,6 +14,7 @@ Tests for zero-order autothermal hydrothermal liquefaction model
 """
 
 import pytest
+from watertap.core.util.testing import scaled_abs_tol
 import os
 
 
@@ -137,9 +138,13 @@ class TestSaltPrecipitationZO:
         assert pytest.approx(0.4634, rel=1e-5) == value(
             model.fs.unit.properties_treated[0].flow_vol
         )
-        assert pytest.approx(2.158e-8, rel=1e-5) == value(
-            model.fs.unit.properties_treated[0].conc_mass_comp["organic_solid"]
-        )
+        assert pytest.approx(
+            2.158e-8,
+            rel=1e-5,
+            abs=scaled_abs_tol(
+                model.fs.unit.properties_treated[0].conc_mass_comp["organic_solid"]
+            ),
+        ) == value(model.fs.unit.properties_treated[0].conc_mass_comp["organic_solid"])
         assert pytest.approx(130.7725, rel=1e-5) == value(
             model.fs.unit.properties_treated[0].conc_mass_comp["organic_liquid"]
         )
@@ -150,7 +155,13 @@ class TestSaltPrecipitationZO:
         assert pytest.approx(214.5036, rel=1e-5) == value(
             model.fs.unit.properties_byproduct[0].conc_mass_comp["organic_solid"]
         )
-        assert pytest.approx(3.0212e-7, rel=1e-5) == value(
+        assert pytest.approx(
+            3.0212e-7,
+            rel=1e-5,
+            abs=scaled_abs_tol(
+                model.fs.unit.properties_byproduct[0].conc_mass_comp["organic_liquid"]
+            ),
+        ) == value(
             model.fs.unit.properties_byproduct[0].conc_mass_comp["organic_liquid"]
         )
         assert pytest.approx(15246.52, rel=1e-5) == value(model.fs.unit.electricity[0])

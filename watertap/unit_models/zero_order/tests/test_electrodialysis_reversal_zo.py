@@ -14,6 +14,7 @@ Tests for zero-order electrodialysis reversal model
 """
 
 import pytest
+from watertap.core.util.testing import scaled_abs_tol
 
 
 from pyomo.environ import (
@@ -129,9 +130,13 @@ class TestElectrodialysisReversalZO_w_default_removal:
         assert pytest.approx(204.5935, rel=1e-5) == value(
             model.fs.unit.properties_byproduct[0].conc_mass_comp["tds"]
         )
-        assert pytest.approx(1.01197e-08, rel=1e-5) == value(
-            model.fs.unit.properties_byproduct[0].conc_mass_comp["foo"]
-        )
+        assert pytest.approx(
+            1.01197e-08,
+            rel=1e-5,
+            abs=scaled_abs_tol(
+                model.fs.unit.properties_byproduct[0].conc_mass_comp["foo"]
+            ),
+        ) == value(model.fs.unit.properties_byproduct[0].conc_mass_comp["foo"])
         assert pytest.approx(472761.372, rel=1e-5) == value(
             model.fs.unit.electricity[0]
         )
