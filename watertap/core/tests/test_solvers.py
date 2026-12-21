@@ -12,8 +12,8 @@
 import pytest
 
 from watertap.core.solvers import get_solver
-import watertap_solvers
 
 
 def test_get_solver_returns_expected_default():
-    assert get_solver().__class__ is watertap_solvers.IpoptWaterTAP
+    # pounce_v2_test: default solver is pounce_v2 instead of IpoptWaterTAP
+    assert get_solver().name == "pounce"

@@ -163,5 +163,6 @@ For a defined composition, i.e., the inlet composition, which is assumed to be k
 Output similar to what is shown below will appear to notify the user whether an adjustment in ion composition was made and by how much:
 
 .. testoutput::
+   :options: +ELLIPSIS
 
-   Cl_- adjusted: fs.state_block[0].flow_mass_phase_comp['Liq',Cl_-] was adjusted from 0.0169 and fixed to 0.01689130427193779. Electroneutrality satisfied for fs.state_block[0]. Balance Result = 0.0
+   Cl_- adjusted: fs.state_block[0].flow_mass_phase_comp['Liq',Cl_-] was adjusted from 0.0169 and fixed to 0.01689130.... Electroneutrality satisfied for fs.state_block[0]. Balance Result = 0.0

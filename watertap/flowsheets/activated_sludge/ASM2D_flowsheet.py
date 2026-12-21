@@ -351,7 +351,7 @@ def build_flowsheet():
     seq = SequentialDecomposition()
     seq.options.select_tear_method = "heuristic"
     seq.options.tear_method = "Wegstein"
-    seq.options.iterLim = 1
+    seq.options.iterLim = 3
 
     G = seq.create_graph(m)
 

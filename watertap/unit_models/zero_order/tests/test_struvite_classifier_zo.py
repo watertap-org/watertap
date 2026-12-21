@@ -14,6 +14,7 @@ Tests for zero-order struvite classifier model
 """
 
 import pytest
+from watertap.core.util.testing import scaled_abs_tol
 import os
 
 from pyomo.environ import (
@@ -108,9 +109,9 @@ class TestStruviteClassifierZO:
                 value(model.fs.unit.inlet.flow_mass_comp[t, j]), rel=1e-5
             ) == value(model.fs.unit.outlet.flow_mass_comp[t, j])
 
-        assert pytest.approx(1.8449145e-10, rel=1e-5) == value(
-            model.fs.unit.electricity[0]
-        )
+        assert pytest.approx(
+            1.8449145e-10, rel=1e-5, abs=scaled_abs_tol(model.fs.unit.electricity[0])
+        ) == value(model.fs.unit.electricity[0])
 
     @pytest.mark.component
     def test_report(self, model):

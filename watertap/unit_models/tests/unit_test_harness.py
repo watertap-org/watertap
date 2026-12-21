@@ -204,7 +204,8 @@ class UnitTestHarness(abc.ABC):
             iscale.badly_scaled_var_generator(
                 blk,
                 large=self.default_large,
-                small=self.default_small,
+                # slack so a value of exactly ``small`` (to round-off) is not flagged
+                small=self.default_small * (1 - 1e-8),
                 zero=self.default_zero,
             )
         )

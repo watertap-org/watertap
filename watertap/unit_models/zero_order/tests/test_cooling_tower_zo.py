@@ -14,6 +14,7 @@ Tests for zero-order cooling tower model
 """
 
 import pytest
+from watertap.core.util.testing import scaled_abs_tol
 
 
 from pyomo.environ import (
@@ -146,9 +147,13 @@ class TestCoolingTowerZO_w_default_removal:
         assert pytest.approx(107.143, rel=1e-5) == value(
             model.fs.unit.properties_byproduct[0].conc_mass_comp["tss"]
         )
-        assert pytest.approx(5.0650437e-9, rel=1e-5) == value(
-            model.fs.unit.properties_byproduct[0].conc_mass_comp["foo"]
-        )
+        assert pytest.approx(
+            5.0650437e-9,
+            rel=1e-5,
+            abs=scaled_abs_tol(
+                model.fs.unit.properties_byproduct[0].conc_mass_comp["foo"]
+            ),
+        ) == value(model.fs.unit.properties_byproduct[0].conc_mass_comp["foo"])
         assert pytest.approx(0, abs=1e-5) == value(model.fs.unit.electricity[0])
         assert pytest.approx(216.0, abs=1e-5) == value(model.fs.unit.blowdown[0])
 

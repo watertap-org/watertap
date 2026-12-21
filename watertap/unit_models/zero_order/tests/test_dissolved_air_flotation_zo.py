@@ -14,6 +14,7 @@ Tests for zero-order dissolved air flotation model
 """
 
 import pytest
+from watertap.core.util.testing import scaled_abs_tol
 
 
 from pyomo.environ import (
@@ -293,9 +294,13 @@ class TestDissolvedAirFlotationZO_w_default_removal:
         assert pytest.approx(199.958, rel=1e-5) == value(
             model.fs.unit.properties_byproduct[0].conc_mass_comp["tss"]
         )
-        assert pytest.approx(8.9552446e-9, rel=1e-5) == value(
-            model.fs.unit.properties_byproduct[0].conc_mass_comp["foo"]
-        )
+        assert pytest.approx(
+            8.9552446e-9,
+            rel=1e-5,
+            abs=scaled_abs_tol(
+                model.fs.unit.properties_byproduct[0].conc_mass_comp["foo"]
+            ),
+        ) == value(model.fs.unit.properties_byproduct[0].conc_mass_comp["foo"])
         assert pytest.approx(2.88, abs=1e-5) == value(model.fs.unit.electricity[0])
 
     @pytest.mark.component

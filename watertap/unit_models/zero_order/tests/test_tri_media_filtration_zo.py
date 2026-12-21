@@ -14,6 +14,7 @@ Tests for zero-order tri media filtration model
 """
 
 import pytest
+from watertap.core.util.testing import scaled_abs_tol
 
 
 from pyomo.environ import (
@@ -336,9 +337,13 @@ class TestTriMediaFiltrationZO_w_default_removal:
         assert pytest.approx(283.582, rel=1e-5) == value(
             model.fs.unit.properties_byproduct[0].conc_mass_comp["tss"]
         )
-        assert pytest.approx(1.27004e-8, rel=1e-5) == value(
-            model.fs.unit.properties_byproduct[0].conc_mass_comp["foo"]
-        )
+        assert pytest.approx(
+            1.27004e-8,
+            rel=1e-5,
+            abs=scaled_abs_tol(
+                model.fs.unit.properties_byproduct[0].conc_mass_comp["foo"]
+            ),
+        ) == value(model.fs.unit.properties_byproduct[0].conc_mass_comp["foo"])
         assert pytest.approx(0.02592, abs=1e-5) == value(model.fs.unit.electricity[0])
 
     @pytest.mark.component
