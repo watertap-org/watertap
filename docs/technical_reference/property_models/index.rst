@@ -11,6 +11,7 @@ Property Models
    coagulation
    ASM1
    ASM2D
+   ASMN
    ADM1
    modified_ADM1
    modified_ASM2D
