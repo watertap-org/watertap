@@ -461,7 +461,7 @@ class CoagulationFlocculationData(InitializationMixin, UnitModelBlockData):
 
         self.paddle_rotational_speed = Var(
             self.flowsheet().config.time,
-            initialize=100,
+            initialize=0.03,
             bounds=(0.01, 10000),
             domain=NonNegativeReals,
             units=pyunits.s**-1,
@@ -743,11 +743,13 @@ class CoagulationFlocculationData(InitializationMixin, UnitModelBlockData):
 
         @self.Constraint(
             self.flowsheet().config.time,
-            doc="Constraint for the velocity of the wheels in the flocculation basin",
+            doc="Constraint for the blade tip velocity of the paddle wheels in the flocculation basin",
         )
         def eq_floc_wheel_speed(self, t):
+            # single_paddle_length is the radius from center of rotation to blade edge
             wheel_rate = pyunits.convert(
-                Constants.pi
+                2
+                * Constants.pi
                 * self.single_paddle_length
                 * self.paddle_rotational_speed[t],
                 to_units=units_meta("length") * units_meta("time") ** -1,
@@ -780,8 +782,11 @@ class CoagulationFlocculationData(InitializationMixin, UnitModelBlockData):
                 * self.num_paddles_per_wheel,
                 to_units=units_meta("length") ** 2,
             )
+            # Integrating drag power along a rectangular blade spanning r in [0, L]:
+            # int_0^L 0.5 * C_D * rho * w * (f * 2 * pi * n * r)^3 dr
+            #   = 0.125 * C_D * (w * L) * rho * (f * v_tip)^3
             power_usage = pyunits.convert(
-                0.5
+                0.125
                 * self.paddle_drag_coef[t]
                 * total_area
                 * self.control_volume.properties_out[t].dens_mass_phase["Liq"]
@@ -1027,7 +1032,7 @@ class CoagulationFlocculationData(InitializationMixin, UnitModelBlockData):
             if iscale.get_scaling_factor(self.tds_gain_rate) is None:
                 sf = 0
                 for t in self.control_volume.properties_in:
-                    sum = 0
+                    dose_sum = 0
                     for j in self.config.chemical_additives.keys():
                         chem_dose = pyunits.convert(
                             self.chemical_doses[t, j],
@@ -1040,8 +1045,8 @@ class CoagulationFlocculationData(InitializationMixin, UnitModelBlockData):
                             * self.salt_mw[j]
                             * self.control_volume.properties_in[t].flow_vol_phase["Liq"]
                         )
-                        sum = sum + chem_dose
-                    sf += value(sum)
+                        dose_sum = dose_sum + chem_dose
+                    sf += value(dose_sum)
                 sf = sf / len(self.control_volume.properties_in)
                 if sf < 0.001:
                     sf = 0.001
@@ -1067,95 +1072,92 @@ class CoagulationFlocculationData(InitializationMixin, UnitModelBlockData):
             iscale.set_scaling_factor(self.control_volume.mass_transfer_term[ind], sf)
 
         # set scaling for rapid_mixing_basin_vol
-        if iscale.get_scaling_factor(self.rapid_mixing_basin_vol[t]) is None:
-            sf1 = 0
-            sf2 = 0
-            for t in self.control_volume.properties_out:
-                sf1 += iscale.get_scaling_factor(
-                    self.control_volume.properties_out[t].flow_vol_phase["Liq"]
+        sf1 = sum(
+            iscale.get_scaling_factor(
+                self.control_volume.properties_out[ti].flow_vol_phase["Liq"]
+            )
+            for ti in self.control_volume.properties_out
+        ) / len(self.control_volume.properties_out)
+        sf2 = iscale.get_scaling_factor(self.rapid_mixing_retention_time)
+        sf_rm_vol = sf1 * sf2
+        for ti in self.flowsheet().time:
+            if iscale.get_scaling_factor(self.rapid_mixing_basin_vol[ti]) is None:
+                iscale.set_scaling_factor(self.rapid_mixing_basin_vol[ti], sf_rm_vol)
+                iscale.constraint_scaling_transform(
+                    self.eq_rapid_mixing_basin_vol[ti], sf_rm_vol
                 )
-            sf2 = iscale.get_scaling_factor(self.rapid_mixing_retention_time)
-            sf1 = sf1 / len(self.control_volume.properties_in)
-            sf = sf1 * sf2
-            iscale.set_scaling_factor(self.rapid_mixing_basin_vol, sf)
-
-            for ind, c in self.eq_rapid_mixing_basin_vol.items():
-                iscale.constraint_scaling_transform(c, sf)
 
         # set scaling for rapid_mixing_power
-        if iscale.get_scaling_factor(self.rapid_mixing_power[t]) is None:
-            sf1 = 0
-            sf2 = 0
-            for t in self.control_volume.properties_out:
-                sf1 += iscale.get_scaling_factor(
-                    self.control_volume.properties_out[t].visc_d_phase["Liq"]
-                )
-            sf2 = iscale.get_scaling_factor(self.rapid_mixing_vel_grad)
-            sf3 = iscale.get_scaling_factor(self.rapid_mixing_basin_vol)
-            sf4 = iscale.get_scaling_factor(self.num_rapid_mixing_basins)
-            sf1 = sf1 / len(self.control_volume.properties_in)
-            sf = sf1 * sf2**2 * sf3 * sf4
-            iscale.set_scaling_factor(self.rapid_mixing_power, sf)
-
-            for ind, c in self.eq_rapid_mixing_power.items():
-                iscale.constraint_scaling_transform(c, sf)
+        sf1 = sum(
+            iscale.get_scaling_factor(
+                self.control_volume.properties_out[ti].visc_d_phase["Liq"]
+            )
+            for ti in self.control_volume.properties_out
+        ) / len(self.control_volume.properties_out)
+        sf2 = iscale.get_scaling_factor(self.rapid_mixing_vel_grad)
+        sf4 = iscale.get_scaling_factor(self.num_rapid_mixing_basins)
+        for ti in self.flowsheet().time:
+            if iscale.get_scaling_factor(self.rapid_mixing_power[ti]) is None:
+                sf3 = iscale.get_scaling_factor(self.rapid_mixing_basin_vol[ti])
+                sf = sf1 * sf2**2 * sf3 * sf4
+                iscale.set_scaling_factor(self.rapid_mixing_power[ti], sf)
+                iscale.constraint_scaling_transform(self.eq_rapid_mixing_power[ti], sf)
 
         # set scaling for floc_basin_vol
-        if iscale.get_scaling_factor(self.floc_basin_vol[t]) is None:
-            sf1 = 0
-            sf2 = 0
-            for t in self.control_volume.properties_out:
-                sf1 += iscale.get_scaling_factor(
-                    self.control_volume.properties_out[t].flow_vol_phase["Liq"]
+        sf1 = sum(
+            iscale.get_scaling_factor(
+                self.control_volume.properties_out[ti].flow_vol_phase["Liq"]
+            )
+            for ti in self.control_volume.properties_out
+        ) / len(self.control_volume.properties_out)
+        sf2 = iscale.get_scaling_factor(self.floc_retention_time)
+        sf_floc_vol = sf1 * sf2
+        for ti in self.flowsheet().time:
+            if iscale.get_scaling_factor(self.floc_basin_vol[ti]) is None:
+                iscale.set_scaling_factor(self.floc_basin_vol[ti], sf_floc_vol)
+                iscale.constraint_scaling_transform(
+                    self.eq_floc_basin_vol[ti], sf_floc_vol
                 )
-            sf2 = iscale.get_scaling_factor(self.floc_retention_time)
-            sf1 = sf1 / len(self.control_volume.properties_in)
-            sf = sf1 * sf2
-            iscale.set_scaling_factor(self.floc_basin_vol, sf)
-
-            for ind, c in self.eq_floc_basin_vol.items():
-                iscale.constraint_scaling_transform(c, sf)
 
         # set scaling for floc_wheel_speed
-        if iscale.get_scaling_factor(self.floc_wheel_speed[t]) is None:
-            sf1 = iscale.get_scaling_factor(self.paddle_rotational_speed)
-            sf2 = iscale.get_scaling_factor(self.single_paddle_length)
-            sf = sf1 * sf2 * Constants.pi / 10
-            iscale.set_scaling_factor(self.floc_wheel_speed, sf)
-
-            for ind, c in self.eq_floc_wheel_speed.items():
-                iscale.constraint_scaling_transform(c, sf)
+        sf1 = iscale.get_scaling_factor(self.paddle_rotational_speed)
+        sf2 = iscale.get_scaling_factor(self.single_paddle_length)
+        sf_wheel = sf1 * sf2 / (2 * Constants.pi)
+        for ti in self.flowsheet().time:
+            if iscale.get_scaling_factor(self.floc_wheel_speed[ti]) is None:
+                iscale.set_scaling_factor(self.floc_wheel_speed[ti], sf_wheel)
+                iscale.constraint_scaling_transform(
+                    self.eq_floc_wheel_speed[ti], sf_wheel
+                )
 
         # set scaling for flocculation_power
-        if iscale.get_scaling_factor(self.flocculation_power[t]) is None:
-            sf1 = iscale.get_scaling_factor(self.floc_wheel_speed)
-            sf2 = iscale.get_scaling_factor(self.vel_fraction)
-            sf3 = 0
-            for t in self.control_volume.properties_out:
-                sf3 += iscale.get_scaling_factor(
-                    self.control_volume.properties_out[t].dens_mass_phase["Liq"]
-                )
-            sf3 = sf3 / len(self.control_volume.properties_in)
-            sf4 = iscale.get_scaling_factor(self.single_paddle_length)
-            sf5 = iscale.get_scaling_factor(self.single_paddle_width)
-            sf6 = iscale.get_scaling_factor(self.num_paddle_wheels)
-            sf7 = iscale.get_scaling_factor(self.num_paddles_per_wheel)
-            sf8 = iscale.get_scaling_factor(self.paddle_drag_coef)
-            sf = 0.5 * sf8 * (sf4 * sf5 * sf6 * sf7) * sf3 * sf2**3 * sf1**3 * 500
-            iscale.set_scaling_factor(self.flocculation_power, sf)
-
-            for ind, c in self.eq_flocculation_power.items():
-                iscale.constraint_scaling_transform(c, sf)
+        sf2 = iscale.get_scaling_factor(self.vel_fraction)
+        sf3 = sum(
+            iscale.get_scaling_factor(
+                self.control_volume.properties_out[ti].dens_mass_phase["Liq"]
+            )
+            for ti in self.control_volume.properties_out
+        ) / len(self.control_volume.properties_out)
+        sf4 = iscale.get_scaling_factor(self.single_paddle_length)
+        sf5 = iscale.get_scaling_factor(self.single_paddle_width)
+        sf6 = iscale.get_scaling_factor(self.num_paddle_wheels)
+        sf7 = iscale.get_scaling_factor(self.num_paddles_per_wheel)
+        sf8 = iscale.get_scaling_factor(self.paddle_drag_coef)
+        for ti in self.flowsheet().time:
+            if iscale.get_scaling_factor(self.flocculation_power[ti]) is None:
+                sf1 = iscale.get_scaling_factor(self.floc_wheel_speed[ti])
+                sf = 0.5 * sf8 * (sf4 * sf5 * sf6 * sf7) * sf3 * sf2**3 * sf1**3 * 500
+                iscale.set_scaling_factor(self.flocculation_power[ti], sf)
+                iscale.constraint_scaling_transform(self.eq_flocculation_power[ti], sf)
 
         # set scaling for total_power
-        if iscale.get_scaling_factor(self.total_power[t]) is None:
-            sf1 = iscale.get_scaling_factor(self.flocculation_power)
-            sf2 = iscale.get_scaling_factor(self.rapid_mixing_power)
-            sf = (sf1 + sf2) / 2
-            iscale.set_scaling_factor(self.total_power, sf)
-
-            for ind, c in self.eq_total_power.items():
-                iscale.constraint_scaling_transform(c, sf)
+        for ti in self.flowsheet().time:
+            if iscale.get_scaling_factor(self.total_power[ti]) is None:
+                sf1 = iscale.get_scaling_factor(self.flocculation_power[ti])
+                sf2 = iscale.get_scaling_factor(self.rapid_mixing_power[ti])
+                sf = (sf1 + sf2) / 2
+                iscale.set_scaling_factor(self.total_power[ti], sf)
+                iscale.constraint_scaling_transform(self.eq_total_power[ti], sf)
 
         # set scaling factors for control_volume.properties_in based on control_volume.properties_out
         for t in self.control_volume.properties_in:
@@ -1237,46 +1239,48 @@ class CoagulationFlocculationData(InitializationMixin, UnitModelBlockData):
                     self.control_volume.properties_out[t].visc_d_phase, 1e3
                 )
 
-            # need to update scaling factors for TSS, Sludge, and TDS to account for the
-            #   expected change in their respective values from the loss/gain rates
+            # need to update scaling factors for TSS and Sludge to account for the
+            # expected change in their respective values from the loss rate
+            sf_new = iscale.get_scaling_factor(self.tss_loss_rate)
             for ind in self.control_volume.properties_out[t].flow_mass_phase_comp:
                 if ind[1] == "TSS":
+                    iscale.set_scaling_factor(
+                        self.control_volume.properties_out[t].flow_mass_phase_comp[ind],
+                        100 * sf_new,
+                    )
+                elif ind[1] == "Sludge":
                     sf_og = iscale.get_scaling_factor(
                         self.control_volume.properties_out[t].flow_mass_phase_comp[ind]
                     )
-                    sf_new = iscale.get_scaling_factor(self.tss_loss_rate)
+                    sf_sludge = sf_new if sf_og is None else min(sf_og, sf_new)
                     iscale.set_scaling_factor(
                         self.control_volume.properties_out[t].flow_mass_phase_comp[ind],
-                        100 * sf_new * (sf_new / sf_og),
-                    )
-                if ind[1] == "Sludge":
-                    sf_og = iscale.get_scaling_factor(
-                        self.control_volume.properties_out[t].flow_mass_phase_comp[ind]
-                    )
-                    sf_new = iscale.get_scaling_factor(self.tss_loss_rate)
-                    iscale.set_scaling_factor(
-                        self.control_volume.properties_out[t].flow_mass_phase_comp[ind],
-                        100 * sf_new * (sf_new / sf_og),
+                        sf_sludge,
                     )
 
+            sf_vol = iscale.get_scaling_factor(
+                self.control_volume.properties_out[t].flow_vol_phase["Liq"]
+            )
+            sf_dens = iscale.get_scaling_factor(
+                self.control_volume.properties_out[t].dens_mass_phase["Liq"]
+            )
+            if sf_vol is not None and sf_dens is not None and sf_vol * sf_dens > 0:
+                sf_total_flow = sf_vol * sf_dens
+            else:
+                total_mass_in = sum(
+                    value(self.control_volume.properties_in[t].flow_mass_phase_comp[k])
+                    for k in self.control_volume.properties_in[t].flow_mass_phase_comp
+                )
+                sf_total_flow = 1 / max(total_mass_in, 1e-12)
+
             for ind in self.control_volume.properties_out[t].mass_frac_phase_comp:
-                if ind[1] == "TSS":
-                    sf_og = iscale.get_scaling_factor(
-                        self.control_volume.properties_out[t].mass_frac_phase_comp[ind]
+                if ind[1] in ("TSS", "Sludge"):
+                    sf_flow_out = iscale.get_scaling_factor(
+                        self.control_volume.properties_out[t].flow_mass_phase_comp[ind]
                     )
-                    sf_new = iscale.get_scaling_factor(self.tss_loss_rate)
                     iscale.set_scaling_factor(
                         self.control_volume.properties_out[t].mass_frac_phase_comp[ind],
-                        100 * sf_new * (sf_new / sf_og),
-                    )
-                if ind[1] == "Sludge":
-                    sf_og = iscale.get_scaling_factor(
-                        self.control_volume.properties_out[t].mass_frac_phase_comp[ind]
-                    )
-                    sf_new = iscale.get_scaling_factor(self.tss_loss_rate)
-                    iscale.set_scaling_factor(
-                        self.control_volume.properties_out[t].mass_frac_phase_comp[ind],
-                        100 * sf_new * (sf_new / sf_og),
+                        sf_flow_out / sf_total_flow,
                     )
 
     def _get_performance_contents(self, time_point=0):
