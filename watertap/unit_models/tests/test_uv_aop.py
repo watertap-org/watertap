@@ -10,6 +10,7 @@
 # "https://github.com/watertap-org/watertap/"
 #################################################################################
 
+import math
 import pytest
 from pyomo.environ import (
     ConcreteModel,
@@ -42,6 +43,8 @@ from idaes.core.util.model_statistics import (
 from idaes.core.util.testing import initialization_tester
 from idaes.core.util.scaling import (
     calculate_scaling_factors,
+    get_scaling_factor,
+    set_scaling_factor,
     unscaled_variables_generator,
     unscaled_constraints_generator,
     badly_scaled_var_generator,
@@ -1441,3 +1444,99 @@ class TestUV_with_MCAS_mass_basis:
     def test_reporting(self, UV_frame):
         m = UV_frame
         m.fs.unit.report()
+
+
+class TestUV_regression:
+    @pytest.mark.component
+    def test_high_dose_no_overflow_or_zero_division(self):
+        m = ConcreteModel()
+        m.fs = FlowsheetBlock(dynamic=False)
+        m.fs.properties = props.NDMAParameterBlock()
+        m.fs.unit = Ultraviolet0D(property_package=m.fs.properties)
+        u = m.fs.unit
+        m.fs.properties.set_default_scaling(
+            "flow_mass_phase_comp", 1e-3, index=("Liq", "H2O")
+        )
+        m.fs.properties.set_default_scaling(
+            "flow_mass_phase_comp", 1e4, index=("Liq", "NDMA")
+        )
+        u.inlet.flow_mass_phase_comp[0, "Liq", "H2O"].fix(1000.0)
+        u.inlet.flow_mass_phase_comp[0, "Liq", "NDMA"].fix(1e-4)
+        u.inlet.pressure[0].fix(101325 * pyunits.Pa)
+        u.inlet.temperature[0].fix(298.15 * pyunits.K)
+        u.outlet.pressure[0].fix(101325 * pyunits.Pa)
+        # D * k = 4000 * 0.2 = 800 (> 746, where exp(-D*k) underflows to 0.0)
+        u.uv_intensity.fix(8.0)
+        u.exposure_time.fix(500.0)
+        u.inactivation_rate["Liq", "NDMA"].fix(0.2)
+        u.electrical_efficiency_phase_comp[0, "Liq", "NDMA"].fix(
+            0.25 * pyunits.kWh / pyunits.m**3
+        )
+        u.lamp_efficiency.fix(0.8)
+
+        calculate_scaling_factors(m)
+        u.initialize()
+        results = solver.solve(m)
+        assert_optimal_termination(results)
+
+        q = value(u.control_volume.properties_in[0].flow_vol)
+        eeo = value(u.electrical_efficiency_phase_comp[0, "Liq", "NDMA"])
+        expected_w = eeo * q * (800.0 / math.log(10)) / 0.8
+        assert pytest.approx(expected_w, rel=1e-6) == value(u.electricity_demand[0])
+
+    @pytest.mark.unit
+    def test_user_scaling_factors_preserved_and_log_sf_stable(self):
+        m = ConcreteModel()
+        m.fs = FlowsheetBlock(dynamic=False)
+        m.fs.properties = props.NDMAParameterBlock()
+        m.fs.unit = Ultraviolet0D(property_package=m.fs.properties, has_aop=True)
+        u = m.fs.unit
+        m.fs.properties.set_default_scaling(
+            "flow_mass_phase_comp", 1e-3, index=("Liq", "H2O")
+        )
+        m.fs.properties.set_default_scaling(
+            "flow_mass_phase_comp", 1e4, index=("Liq", "NDMA")
+        )
+        set_scaling_factor(u.photolysis_rate_constant, 42.0)
+        set_scaling_factor(u.reaction_rate_constant, 99.0)
+        set_scaling_factor(u.second_order_reaction_rate_constant, 7.0)
+        set_scaling_factor(u.hydrogen_peroxide_conc, 123.0)
+        # sf_dose * sf_inact = 1000 (previously raised ZeroDivisionError)
+        set_scaling_factor(u.uv_dose, 1e-2)
+        set_scaling_factor(u.inactivation_rate["Liq", "NDMA"], 1e5)
+        set_scaling_factor(u.electrical_efficiency_phase_comp[0, "Liq", "NDMA"], 1e-5)
+        set_scaling_factor(u.lamp_efficiency, 1.0)
+
+        calculate_scaling_factors(m)
+        assert get_scaling_factor(u.photolysis_rate_constant) == 42.0
+        assert get_scaling_factor(u.reaction_rate_constant) == 99.0
+        assert get_scaling_factor(u.second_order_reaction_rate_constant) == 7.0
+        assert get_scaling_factor(u.hydrogen_peroxide_conc) == 123.0
+
+        sf_q = get_scaling_factor(u.control_volume.properties_in[0].flow_vol)
+        expected_sf_e = 1e-5 * (math.log(10) * 1e-2 * 1e5) * sf_q / 1.0
+        assert pytest.approx(expected_sf_e, rel=1e-12) == get_scaling_factor(
+            u.electricity_demand_phase_comp[0, "Liq", "NDMA"]
+        )
+
+    @pytest.mark.unit
+    def test_bounds_and_non_zero_initial_time_point(self):
+        m = ConcreteModel()
+        m.fs = FlowsheetBlock(dynamic=False, time_set=[1.0])
+        m.fs.properties = props.NDMAParameterBlock()
+        m.fs.unit = Ultraviolet0D(
+            property_package=m.fs.properties, uv_dose_type=UVDoseType.calculated
+        )
+        u = m.fs.unit
+        assert 0.0 < u.UVT.lb < u.UVT.ub < 1.0
+        assert u.lamp_efficiency.lb > 0.0
+        assert_units_consistent(u)
+        m.fs.properties.set_default_scaling(
+            "flow_mass_phase_comp", 1e-3, index=("Liq", "H2O")
+        )
+        m.fs.properties.set_default_scaling(
+            "flow_mass_phase_comp", 1e6, index=("Liq", "NDMA")
+        )
+        calculate_scaling_factors(m)
+        assert get_scaling_factor(u.reactor_volume) is not None
+        assert get_scaling_factor(u.dens_solvent) is not None
