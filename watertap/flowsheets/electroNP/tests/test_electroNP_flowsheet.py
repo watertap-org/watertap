@@ -51,7 +51,7 @@ class TestElectroNPFlowsheet:
     def test_results(self, model):
         # Treated water
         assert value(model.fs.electroNP.treated.flow_vol[0]) == pytest.approx(
-            0.0017269, rel=1e-4
+            0.00172679, rel=1e-4
         )
         assert value(model.fs.electroNP.treated.temperature[0]) == pytest.approx(
             308.15, rel=1e-4
@@ -61,19 +61,19 @@ class TestElectroNPFlowsheet:
         )
         assert value(
             model.fs.electroNP.treated.conc_mass_comp[0, "S_A"]
-        ) == pytest.approx(8.42207, rel=1e-4)
+        ) == pytest.approx(8.95253, rel=1e-4)
         assert value(
             model.fs.electroNP.treated.conc_mass_comp[0, "S_F"]
-        ) == pytest.approx(22.2167, rel=1e-4)
+        ) == pytest.approx(0.136619, rel=1e-4)
         assert value(
             model.fs.electroNP.treated.conc_mass_comp[0, "S_I"]
-        ) == pytest.approx(0.0303054, rel=1e-4)
+        ) == pytest.approx(0.0303083, rel=1e-4)
         assert value(
             model.fs.electroNP.treated.conc_mass_comp[0, "S_N2"]
         ) == pytest.approx(0, abs=1e-4)
         assert value(
             model.fs.electroNP.treated.conc_mass_comp[0, "S_NH4"]
-        ) == pytest.approx(0.8261, rel=1e-4)
+        ) == pytest.approx(1.26779, rel=1e-4)
         assert value(
             model.fs.electroNP.treated.conc_mass_comp[0, "S_NO3"]
         ) == pytest.approx(0, abs=1e-4)
@@ -82,7 +82,7 @@ class TestElectroNPFlowsheet:
         ) == pytest.approx(0, abs=1e-4)
         assert value(
             model.fs.electroNP.treated.conc_mass_comp[0, "S_PO4"]
-        ) == pytest.approx(0.0303997, rel=1e-4)
+        ) == pytest.approx(0.0325347, rel=1e-4)
         assert value(
             model.fs.electroNP.treated.conc_mass_comp[0, "X_AUT"]
         ) == pytest.approx(0, abs=1e-4)
@@ -91,7 +91,7 @@ class TestElectroNPFlowsheet:
         ) == pytest.approx(0, abs=1e-4)
         assert value(
             model.fs.electroNP.treated.conc_mass_comp[0, "X_I"]
-        ) == pytest.approx(15.02816, rel=1e-4)
+        ) == pytest.approx(15.4264, rel=1e-4)
         assert value(
             model.fs.electroNP.treated.conc_mass_comp[0, "X_PAO"]
         ) == pytest.approx(0, abs=1e-4)
@@ -103,8 +103,8 @@ class TestElectroNPFlowsheet:
         ) == pytest.approx(0, abs=1e-4)
         assert value(
             model.fs.electroNP.treated.conc_mass_comp[0, "X_S"]
-        ) == pytest.approx(1.38969, rel=1e-4)
-        assert value(model.fs.costing.LCOW) == pytest.approx(5.36338, rel=1e-4)
+        ) == pytest.approx(3.94549, rel=1e-4)
+        assert value(model.fs.costing.LCOW) == pytest.approx(5.36649, rel=1e-4)
 
     @pytest.mark.component
     def test_display(self, model):

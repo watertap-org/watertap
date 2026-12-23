@@ -102,13 +102,13 @@ from watertap.costing.unit_models.clarifier import (
 _log = idaeslog.getLogger(__name__)
 
 
-def main(bio_P=False):
+def main(bio_P=False, ad_smart_initialization=False):
     m = build(bio_P=bio_P)
     set_operating_conditions(m, bio_P=bio_P)
     set_scaling(m)
 
     print(f"DOF before initialization: {degrees_of_freedom(m)}")
-    initialize_system(m, bio_P=bio_P)
+    initialize_system(m, bio_P=bio_P, ad_smart_initialization=ad_smart_initialization)
     print(f"DOF after initialization: {degrees_of_freedom(m)}")
 
     add_costing(m)
@@ -533,7 +533,16 @@ def set_scaling(m):
                 )
 
 
-def initialize_system(m, bio_P=False, solver=None):
+def initialize_system(m, bio_P=False, solver=None, ad_smart_initialization=False):
+    """
+    Initialize the flowsheet with sequential decomposition.
+
+    Args:
+        ad_smart_initialization: if True, the anaerobic digester searches for
+            multiple steady states during initialization and keeps the stable
+            one with the highest methane production (the roots found are
+            stored in ``m.fs.AD.steady_state_roots``).
+    """
     # Initialize flowsheet
     # Apply sequential decomposition - 1 iteration should suffice
     seq = SequentialDecomposition()
@@ -659,7 +668,10 @@ def initialize_system(m, bio_P=False, solver=None):
     seq.set_guesses_for(m.fs.translator_asm2d_adm1.inlet, tear_guesses2)
 
     def function(unit):
-        unit.initialize(outlvl=idaeslog.WARNING)
+        if ad_smart_initialization and unit is m.fs.AD:
+            unit.initialize(outlvl=idaeslog.WARNING, find_methane_producing_state=True)
+        else:
+            unit.initialize(outlvl=idaeslog.WARNING)
 
     seq.run(m, function)
 

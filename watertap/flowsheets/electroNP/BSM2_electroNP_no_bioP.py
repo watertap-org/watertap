@@ -94,7 +94,7 @@ from watertap.unit_models.electroNP_ZO import ElectroNPZO
 _log = idaeslog.getLogger(__name__)
 
 
-def main(has_electroNP=False):
+def main(has_electroNP=False, ad_smart_initialization=False):
     m = build_flowsheet(has_electroNP=has_electroNP)
     set_operating_conditions(m)
     set_scaling(m)
@@ -105,7 +105,11 @@ def main(has_electroNP=False):
     m.fs.MX3.pressure_equality_constraints[0.0, 3].deactivate()
     print(f"DOF before initialization: {degrees_of_freedom(m)}")
 
-    initialize_system(m, has_electroNP=has_electroNP)
+    initialize_system(
+        m,
+        has_electroNP=has_electroNP,
+        ad_smart_initialization=ad_smart_initialization,
+    )
     for mx in m.fs.mixers:
         mx.pressure_equality_constraints[0.0, 2].deactivate()
     m.fs.MX3.pressure_equality_constraints[0.0, 2].deactivate()
@@ -591,7 +595,16 @@ def set_scaling(m):
                 )
 
 
-def initialize_system(m, has_electroNP=False):
+def initialize_system(m, has_electroNP=False, ad_smart_initialization=False):
+    """
+    Initialize the flowsheet with sequential decomposition.
+
+    Args:
+        ad_smart_initialization: if True, the anaerobic digester searches for
+            multiple steady states during initialization and keeps the stable
+            one with the highest methane production (the roots found are
+            stored in ``m.fs.AD.steady_state_roots``).
+    """
     # Initialize flowsheet
     # Apply sequential decomposition - 1 iteration should suffice
     seq = SequentialDecomposition()
@@ -719,7 +732,14 @@ def initialize_system(m, has_electroNP=False):
     seq.set_guesses_for(m.fs.translator_asm2d_adm1.inlet, tear_guesses2)
 
     def function(unit):
-        unit.initialize(outlvl=idaeslog.INFO, solver="ipopt-watertap")
+        if ad_smart_initialization and unit is m.fs.AD:
+            unit.initialize(
+                outlvl=idaeslog.INFO,
+                solver="ipopt-watertap",
+                find_methane_producing_state=True,
+            )
+        else:
+            unit.initialize(outlvl=idaeslog.INFO, solver="ipopt-watertap")
 
     seq.run(m, function)
 
