@@ -246,6 +246,12 @@ class ASM2dReactionParameterData(ReactionParameterBlock):
             domain=pyo.NonNegativeReals,
             doc="Anoxic hydrolysis reduction factor",
         )
+        self.eta_NO3_H = pyo.Var(
+            initialize=0.80,
+            units=pyo.units.dimensionless,
+            domain=pyo.NonNegativeReals,
+            doc="Reduction factor for denitrification by heterotrophs",
+        )
         self.eta_fe = pyo.Var(
             initialize=0.40,
             units=pyo.units.dimensionless,
@@ -257,6 +263,12 @@ class ASM2dReactionParameterData(ReactionParameterBlock):
             units=pyo.units.kg / pyo.units.m**3,
             domain=pyo.NonNegativeReals,
             doc="Saturation/inhibition coefficient for oxygen, [kg O2/m^3]",
+        )
+        self.K_O2_AUT = pyo.Var(
+            initialize=5e-4,
+            units=pyo.units.kg / pyo.units.m**3,
+            domain=pyo.NonNegativeReals,
+            doc="Saturation coefficient for oxygen, autotrophs, [kg O2/m^3]",
         )
         self.K_NO3 = pyo.Var(
             initialize=5e-4,
@@ -313,6 +325,12 @@ class ASM2dReactionParameterData(ReactionParameterBlock):
             domain=pyo.NonNegativeReals,
             doc="Saturation coefficient for ammonium (nutrient), [kg N/m^3]",
         )
+        self.K_NH4_AUT = pyo.Var(
+            initialize=1e-3,
+            units=pyo.units.kg / pyo.units.m**3,
+            domain=pyo.NonNegativeReals,
+            doc="Saturation coefficient for ammonium, autotrophs, [kg N/m^3]",
+        )
         self.K_P = pyo.Var(
             initialize=1e-5,
             units=pyo.units.kg / pyo.units.m**3,
@@ -324,6 +342,18 @@ class ASM2dReactionParameterData(ReactionParameterBlock):
             units=pyo.units.kmol / pyo.units.m**3,
             domain=pyo.NonNegativeReals,
             doc="Saturation coefficient for alkalinity (HCO3-), [kmol HCO3-/m^3]",
+        )
+        self.K_ALK_AUT = pyo.Var(
+            initialize=5e-4,
+            units=pyo.units.kmol / pyo.units.m**3,
+            domain=pyo.NonNegativeReals,
+            doc="Saturation coefficient for alkalinity, autotrophs, [kmol HCO3-/m^3]",
+        )
+        self.K_ALK_PRE = pyo.Var(
+            initialize=5e-4,
+            units=pyo.units.kmol / pyo.units.m**3,
+            domain=pyo.NonNegativeReals,
+            doc="Saturation coefficient for alkalinity, phosphate re-dissolution, [kmol HCO3-/m^3]",
         )
 
         self.q_PHA = pyo.Var(
@@ -1184,7 +1214,7 @@ class ASM2dReactionBlockData(ReactionBlockDataBase):
                     # R6: Anoxic growth on S_F
                     return b.reaction_rate[r] == pyo.units.convert(
                         b.params.mu_H
-                        * b.params.eta_NO3
+                        * b.params.eta_NO3_H
                         * (
                             b.params.K_O2
                             / (b.params.K_O2 + b.conc_mass_comp_ref["S_O2"])
@@ -1224,7 +1254,7 @@ class ASM2dReactionBlockData(ReactionBlockDataBase):
                     # R7: Anoxic growth on S_A, denitrification
                     return b.reaction_rate[r] == pyo.units.convert(
                         b.params.mu_H
-                        * b.params.eta_NO3
+                        * b.params.eta_NO3_H
                         * (
                             b.params.K_O2
                             / (b.params.K_O2 + b.conc_mass_comp_ref["S_O2"])
@@ -1441,11 +1471,11 @@ class ASM2dReactionBlockData(ReactionBlockDataBase):
                         b.params.mu_AUT
                         * (
                             b.conc_mass_comp_ref["S_O2"]
-                            / (b.params.K_O2 + b.conc_mass_comp_ref["S_O2"])
+                            / (b.params.K_O2_AUT + b.conc_mass_comp_ref["S_O2"])
                         )
                         * (
                             b.conc_mass_comp_ref["S_NH4"]
-                            / (b.params.K_NH4 + b.conc_mass_comp_ref["S_NH4"])
+                            / (b.params.K_NH4_AUT + b.conc_mass_comp_ref["S_NH4"])
                         )
                         * (
                             b.conc_mass_comp_ref["S_PO4"]
@@ -1453,7 +1483,7 @@ class ASM2dReactionBlockData(ReactionBlockDataBase):
                         )
                         * (
                             b.state_ref.alkalinity
-                            / (b.params.K_ALK + b.state_ref.alkalinity)
+                            / (b.params.K_ALK_AUT + b.state_ref.alkalinity)
                         )
                         * b.conc_mass_comp_ref["X_AUT"],
                         to_units=pyo.units.kg / pyo.units.m**3 / pyo.units.s,
@@ -1479,7 +1509,7 @@ class ASM2dReactionBlockData(ReactionBlockDataBase):
                         * b.conc_mass_comp_ref["X_MeP"]
                         * (
                             b.state_ref.alkalinity
-                            / (b.params.K_ALK + b.state_ref.alkalinity)
+                            / (b.params.K_ALK_PRE + b.state_ref.alkalinity)
                         ),
                         to_units=pyo.units.kg / pyo.units.m**3 / pyo.units.s,
                     )
