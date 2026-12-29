@@ -40,6 +40,7 @@ from idaes.core import (
 from idaes.core.util.misc import add_object_reference
 from idaes.core.util.exceptions import BurntToast
 import idaes.logger as idaeslog
+import idaes.core.util.scaling as iscale
 from idaes.core.scaling import CustomScalerBase, ConstraintScalingScheme
 
 # Some more information about this module
@@ -1422,3 +1423,13 @@ class ASMNReactionBlockData(ReactionBlockDataBase):
 
     def calculate_scaling_factors(self):
         super().calculate_scaling_factors()
+
+        if self.is_property_constructed("rate_expression"):
+            # Rates are ~1e-10 to 1e-6 kg/m3/s. Unscaled, the rate expressions can
+            # satisfy the solver tolerance at a point that is not the solution.
+            for r, c in self.rate_expression.items():
+                sf = iscale.get_scaling_factor(self.reaction_rate[r])
+                if sf is None:
+                    sf = 1e6
+                    iscale.set_scaling_factor(self.reaction_rate[r], sf)
+                iscale.constraint_scaling_transform(c, sf, overwrite=False)

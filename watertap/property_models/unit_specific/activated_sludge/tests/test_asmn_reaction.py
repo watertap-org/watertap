@@ -438,6 +438,18 @@ class TestReactionBlock(object):
     def check_units(self, model):
         assert_units_consistent(model)
 
+    @pytest.mark.unit
+    def test_calculate_scaling_factors(self, model):
+        rxns = model.rxns[1]
+        iscale.set_scaling_factor(rxns.reaction_rate["R1"], 1e5)
+        iscale.calculate_scaling_factors(model)
+
+        for r, c in rxns.rate_expression.items():
+            # User-provided factors are kept
+            sf = 1e5 if r == "R1" else 1e6
+            assert iscale.get_scaling_factor(rxns.reaction_rate[r]) == sf
+            assert iscale.get_constraint_transform_applied_scaling_factor(c) == sf
+
 
 class TestASMNReactionScaler(object):
     @pytest.mark.unit
@@ -606,13 +618,9 @@ class TestReactor:
 
         m.fs.R1.outlet.pH.fix(7.0)
 
-        # Rates ~1e-10 to 1e-6 kg/m3/s: scale so IPOPT enforces the rate expressions
+        # The reaction package scales the rates by default
         cv = m.fs.R1.control_volume
         for t in m.fs.time:
-            for v in cv.reactions[t].reaction_rate.values():
-                iscale.set_scaling_factor(v, 1e6)
-            for c in cv.reactions[t].rate_expression.values():
-                iscale.constraint_scaling_transform(c, 1e6)
             for sb in (cv.properties_in[t], cv.properties_out[t]):
                 for v in sb.conc_mass_comp.values():
                     iscale.set_scaling_factor(v, 1e3)
@@ -758,13 +766,9 @@ class TestReactorAnoxic:
         m.fs.R1.volume.fix(1000 * units.m**3)
         m.fs.R1.outlet.pH.fix(7.0)
 
-        # Rates ~1e-10 to 1e-6 kg/m3/s: scale so IPOPT enforces the rate expressions
+        # The reaction package scales the rates by default
         cv = m.fs.R1.control_volume
         for t in m.fs.time:
-            for v in cv.reactions[t].reaction_rate.values():
-                iscale.set_scaling_factor(v, 1e6)
-            for c in cv.reactions[t].rate_expression.values():
-                iscale.constraint_scaling_transform(c, 1e6)
             for sb in (cv.properties_in[t], cv.properties_out[t]):
                 for v in sb.conc_mass_comp.values():
                     iscale.set_scaling_factor(v, 1e3)
