@@ -634,6 +634,38 @@ class TestReactionBlock(object):
     def check_units(self, model):
         assert_units_consistent(model)
 
+    @pytest.mark.unit
+    def test_free_ammonia_and_nitrous_acid(self, model):
+        rxns = model.rxns[1]
+        model.props[1].temperature.set_value(293.15)
+        model.props[1].conc_mass_comp["S_NH4"].set_value(20e-3)
+        model.props[1].conc_mass_comp["S_NO2"].set_value(1e-3)
+
+        # Fractions of NH3 and HNO2 at 20 C, from Anthonisen et al. (1976)
+        assert value(model.rparams.pH) == 7
+        assert value(rxns.S_FA) == pytest.approx(20e-3 * 3.97914e-3, rel=1e-5)
+        assert value(rxns.S_FNA) == pytest.approx(1e-3 * 2.55436e-4, rel=1e-5)
+
+        model.rparams.pH.fix(8)
+        assert value(rxns.S_FA) == pytest.approx(20e-3 * 3.84156e-2, rel=1e-5)
+        assert value(rxns.S_FNA) == pytest.approx(1e-3 * 2.55495e-5, rel=1e-5)
+        model.rparams.pH.fix(7)
+
+        # Each nitrifier process stops when its nitrogen substrate runs out
+        for r, j in [("R31", "S_NH4"), ("R35", "S_NO2"), ("R36", "S_NO2")]:
+            model.props[1].conc_mass_comp[j].set_value(0)
+            rxns.reaction_rate[r].set_value(0)
+            assert value(rxns.rate_expression[r].body) == pytest.approx(0, abs=1e-20)
+            model.props[1].conc_mass_comp[j].set_value(1e-3)
+            assert abs(value(rxns.rate_expression[r].body)) > 1e-10
+
+    @pytest.mark.unit
+    def test_calculate_scaling_factors(self, model):
+        iscale.calculate_scaling_factors(model)
+
+        for c in model.rxns[1].rate_expression.values():
+            assert iscale.get_constraint_transform_applied_scaling_factor(c) == 1e6
+
 
 class TestASM2dN2OReactionScaler(object):
     @pytest.mark.unit
@@ -768,7 +800,7 @@ class TestASM2dN2OReactionScaler(object):
             6183771.4, rel=1e-5
         )
         assert sfx[model.rxns[1].rate_expression["R31"]] == pytest.approx(
-            167815.4, rel=1e-5
+            168990.9, rel=1e-5
         )
         assert sfx[model.rxns[1].rate_expression["R32"]] == pytest.approx(
             1429309.4, rel=1e-5
@@ -780,10 +812,10 @@ class TestASM2dN2OReactionScaler(object):
             111110426.6, rel=1e-5
         )
         assert sfx[model.rxns[1].rate_expression["R35"]] == pytest.approx(
-            82891084.5, rel=1e-5
+            85111864.0, rel=1e-5
         )
         assert sfx[model.rxns[1].rate_expression["R36"]] == pytest.approx(
-            1433533.5, rel=1e-5
+            1433597.5, rel=1e-5
         )
         assert sfx[model.rxns[1].rate_expression["R37"]] == pytest.approx(
             9090000, rel=1e-5
@@ -1040,3 +1072,110 @@ class TestFlowsheet:
         TCOD_out = value(model.fs.R1.control_volume.properties_out[0].total_COD_flow)
 
         assert TCOD_out == pytest.approx(TCOD_in, rel=1e-3)
+
+
+class TestNitrification:
+    """Aerated mixed liquor with active X_AOB, X_NOB and X_PAO, so that nitrification
+    and the N2O pathways carry flux (they are negligible in TestFlowsheet)"""
+
+    @pytest.fixture(scope="class")
+    def model(self):
+        m = ConcreteModel()
+        m.fs = FlowsheetBlock(dynamic=False)
+        m.fs.props = ASM2dN2OParameterBlock()
+        m.fs.rxn_props = ASM2dN2OReactionParameterBlock(property_package=m.fs.props)
+        m.fs.R1 = CSTR(property_package=m.fs.props, reaction_package=m.fs.rxn_props)
+
+        m.fs.R1.inlet.flow_vol.fix(18446 * units.m**3 / units.day)
+        m.fs.R1.inlet.temperature.fix(293.15 * units.K)
+        m.fs.R1.inlet.pressure.fix(1 * units.atm)
+
+        feed = {
+            # Ample oxygen for initialization; replaced by an outlet spec in test_solve
+            "S_O2": 100,
+            "S_F": 20,
+            "S_A": 10,
+            "S_I": 30,
+            "S_NH4": 25,
+            "S_PO4": 5,
+            "S_IC": 60,
+            "S_K": 15,
+            "S_Mg": 15,
+            "X_I": 500,
+            "X_S": 100,
+            "X_H": 1500,
+            "X_PAO": 200,
+            "X_PP": 20,
+            "X_PHA": 5,
+            "X_AOB": 80,
+            "X_NOB": 40,
+        }
+        for j in m.fs.props.solute_set:
+            m.fs.R1.inlet.conc_mass_comp[0, j].fix(
+                feed.get(j, 1e-6) * units.mg / units.liter
+            )
+
+        m.fs.R1.volume.fix(1333 * units.m**3)
+
+        iscale.calculate_scaling_factors(m.fs)
+
+        return m
+
+    @pytest.mark.component
+    def test_solve(self, model):
+        assert degrees_of_freedom(model) == 0
+        model.fs.R1.initialize()
+
+        model.fs.R1.inlet.conc_mass_comp[0, "S_O2"].unfix()
+        model.fs.R1.outlet.conc_mass_comp[0, "S_O2"].fix(2 * units.mg / units.liter)
+        assert degrees_of_freedom(model) == 0
+
+        results = solver.solve(model)
+        assert check_optimal_termination(results)
+
+    @pytest.mark.component
+    def test_solution(self, model):
+        # Values agree with an independent integration of the process rate equations
+        # to steady state. Concentrations in mg/L
+        solution = {
+            "S_O2": 2,
+            "S_F": 0.793992,
+            "S_A": 0.221975,
+            "S_I": 30,
+            "S_NH4": 6.09911,
+            "S_NH2OH": 3.30407,
+            "S_N2O": 0.359279,
+            "S_NO": 4.43137e-4,
+            "S_NO2": 0.208467,
+            "S_NO3": 13.5996,
+            "S_N2": 0.184400,
+            "S_PO4": 1.49941,
+            "S_IC": 70.2082,
+            "S_K": 13.7203,
+            "S_Mg": 14.2043,
+            "X_I": 503.280,
+            "X_S": 57.1110,
+            "X_H": 1532.06,
+            "X_PAO": 201.283,
+            "X_PP": 23.0440,
+            "X_PHA": 0.822018,
+            "X_AOB": 82.0950,
+            "X_NOB": 40.8873,
+        }
+        for j, val in solution.items():
+            assert value(model.fs.R1.outlet.conc_mass_comp[0, j]) == pytest.approx(
+                val * 1e-3, rel=1e-3
+            )
+
+    @pytest.mark.component
+    def test_conservation(self, model):
+        cv = model.fs.R1.control_volume
+        for balance in [
+            "total_phosphorus_flow",
+            "total_nitrogen_flow",
+            "total_carbon_flow",
+            "total_COD_flow",
+        ]:
+            assert value(getattr(cv.properties_out[0], balance)) == pytest.approx(
+                value(getattr(cv.properties_in[0], balance)), rel=1e-6
+            )

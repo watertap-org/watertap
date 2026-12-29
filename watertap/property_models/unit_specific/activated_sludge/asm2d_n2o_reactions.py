@@ -672,11 +672,13 @@ class ASM2dN2OReactionParameterData(ReactionParameterBlock):
             domain=pyo.NonNegativeReals,
             doc="AOB affinity constant for oxygen (AMO reaction)",
         )
+        # KAOB_NH4, KAOB_HNO2 and KNOB_NO2 match the values calibrated by Guo and
+        # Vanrolleghem (2014), Bioprocess Biosyst. Eng., 37, 151, which are in mg N/L
         self.KAOB_NH4 = pyo.Var(
-            initialize=0.004,
-            units=pyo.units.dimensionless,
+            initialize=4e-6,
+            units=pyo.units.kg / pyo.units.m**3,
             domain=pyo.NonNegativeReals,
-            doc="AOB affinity constant for NH4",
+            doc="AOB affinity constant for free ammonia, [kg NH3-N/m^3]",
         )
         self.KAOB2_O2 = pyo.Var(
             initialize=6e-4,
@@ -709,10 +711,10 @@ class ASM2dN2OReactionParameterData(ReactionParameterBlock):
             doc="AOB affinity constant for NO (form NirK)",
         )
         self.KAOB_HNO2 = pyo.Var(
-            initialize=6e-4,
-            units=pyo.units.dimensionless,
+            initialize=6e-7,
+            units=pyo.units.kg / pyo.units.m**3,
             domain=pyo.NonNegativeReals,
-            doc="AOB affinity constant for free nitrous acid",
+            doc="AOB affinity constant for free nitrous acid, [kg HNO2-N/m^3]",
         )
         self.KAOB_ND_O2 = pyo.Var(
             initialize=5e-4,
@@ -757,10 +759,10 @@ class ASM2dN2OReactionParameterData(ReactionParameterBlock):
             doc="NOB affinity constant for oxygen",
         )
         self.KNOB_NO2 = pyo.Var(
-            initialize=1e-6,
-            units=pyo.units.dimensionless,
+            initialize=1e-9,
+            units=pyo.units.kg / pyo.units.m**3,
             domain=pyo.NonNegativeReals,
-            doc="NOB affinity constant for nitrite",
+            doc="NOB affinity constant for free nitrous acid, [kg HNO2-N/m^3]",
         )
         self.KNOB_P = pyo.Var(
             initialize=1e-5,
@@ -773,6 +775,13 @@ class ASM2dN2OReactionParameterData(ReactionParameterBlock):
             units=pyo.units.kg / pyo.units.m**3,
             domain=pyo.NonNegativeReals,
             doc="NOB affinity constant for nitrate",
+        )
+        # Stands in for the pH from the physico-chemical model (PCM) of [1]
+        self.pH = pyo.Var(
+            initialize=7,
+            units=pyo.units.dimensionless,
+            domain=pyo.NonNegativeReals,
+            doc="pH used for free ammonia and free nitrous acid speciation",
         )
         # Unused stripping-related parameters
         # self.D_N2 = pyo.Var(
@@ -2103,6 +2112,23 @@ class ASM2dN2OReactionBlockData(ReactionBlockDataBase):
                 + b.conc_mass_comp_ref["S_O2"] ** 2 / b.params.KAOB_I_O2
             )
 
+        # Acid-base equilibria of Anthonisen et al. (1976), on a nitrogen basis
+        @self.Expression(doc="Free ammonia, [kg NH3-N/m^3]")
+        def S_FA(b):
+            return b.conc_mass_comp_ref["S_NH4"] / (
+                1
+                + pyo.exp(6344 * pyo.units.K / b.state_ref.temperature)
+                * 10 ** (-b.params.pH)
+            )
+
+        @self.Expression(doc="Free nitrous acid, [kg HNO2-N/m^3]")
+        def S_FNA(b):
+            return b.conc_mass_comp_ref["S_NO2"] / (
+                1
+                + pyo.exp(-2300 * pyo.units.K / b.state_ref.temperature)
+                * 10**b.params.pH
+            )
+
         try:
 
             def rate_expression_rule(b, r):
@@ -2793,8 +2819,7 @@ class ASM2dN2OReactionBlockData(ReactionBlockDataBase):
                             b.conc_mass_comp_ref["S_O2"]
                             / (b.params.KAOB1_O2 + b.conc_mass_comp_ref["S_O2"])
                         )
-                        # S_FA requires "free ammonia from PCM_speciation" - asm2d_PSFe_GHG.c
-                        # * (b.params.S_FA / (b.params.KAOB_NH4 + b.params.S_FA))
+                        * (b.S_FA / (b.params.KAOB_NH4 + b.S_FA))
                         * b.conc_mass_comp_ref["X_AOB"],
                         to_units=pyo.units.kg / pyo.units.m**3 / pyo.units.s,
                     )
@@ -2859,9 +2884,9 @@ class ASM2dN2OReactionBlockData(ReactionBlockDataBase):
                             b.conc_mass_comp_ref["S_NH2OH"]
                             / (b.params.KAOB_NH2OH + b.conc_mass_comp_ref["S_NH2OH"])
                         )
-                        # S_FNA requires "Free Nitrous Acid from PCM_speciation" - asm2d_PSFe_GHG.c
-                        # * (b.params.S_FNA / (b.params.KAOB_HNO2 + b.params.S_FNA))
-                        * self.fSO2 * b.conc_mass_comp_ref["X_AOB"],
+                        * (b.S_FNA / (b.params.KAOB_HNO2 + b.S_FNA))
+                        * self.fSO2
+                        * b.conc_mass_comp_ref["X_AOB"],
                         to_units=pyo.units.kg / pyo.units.m**3 / pyo.units.s,
                     )
                 elif r == "R36":
@@ -2872,8 +2897,7 @@ class ASM2dN2OReactionBlockData(ReactionBlockDataBase):
                             b.conc_mass_comp_ref["S_O2"]
                             / (b.params.KNOB_O2 + b.conc_mass_comp_ref["S_O2"])
                         )
-                        # S_FNA requires "Free Nitrous Acid from PCM_speciation" - asm2d_PSFe_GHG.c
-                        # * (b.params.S_FNA / (b.params.KNOB_NO2 + b.params.S_FNA))
+                        * (b.S_FNA / (b.params.KNOB_NO2 + b.S_FNA))
                         * (
                             b.conc_mass_comp_ref["S_PO4"]
                             / (b.params.KNOB_P + b.conc_mass_comp_ref["S_PO4"])
@@ -2948,5 +2972,5 @@ class ASM2dN2OReactionBlockData(ReactionBlockDataBase):
 
         for i, c in self.rate_expression.items():
             # TODO: Need to work out how to calculate good scaling factors
-            # instead of a fixed 1e3.
-            iscale.constraint_scaling_transform(c, 1e3, overwrite=True)
+            # instead of a fixed 1e6. Smaller values leave trace N2O unconverged.
+            iscale.constraint_scaling_transform(c, 1e6, overwrite=True)
