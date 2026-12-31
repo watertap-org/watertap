@@ -253,3 +253,29 @@ class TestFullFlowsheet:
             # 2.71713e11,
             rel=1e-3,
         )
+
+
+@pytest.mark.requires_idaes_solver
+@pytest.mark.integration
+def test_ad_smart_initialization():
+    """
+    With ad_smart_initialization the digester is initialized on its stable
+    methane-producing steady state instead of a soured or washed-out one,
+    and the flowsheet solve stays on that state.
+    """
+    from watertap.unit_models.anaerobic_digester_initializer import (
+        digester_eigenvalues,
+    )
+
+    m, _, _ = BSM2.main(ad_smart_initialization=True)
+    ad = m.fs.RADM
+    # more than one steady state exists for this digester
+    assert len(ad.steady_state_roots) >= 2
+    assert value(ad.liquid_phase.reactions[0].pH) == pytest.approx(6.93, abs=0.05)
+    vap = ad.vapor_phase[0]
+    assert value(vap.flow_vol * vap.conc_mass_comp["S_ch4"]) * 86400 == pytest.approx(
+        4100, rel=2e-2
+    )
+    for port_var in ad.inlet.vars.values():
+        port_var.fix()
+    assert digester_eigenvalues(ad)[0][0].real < 0

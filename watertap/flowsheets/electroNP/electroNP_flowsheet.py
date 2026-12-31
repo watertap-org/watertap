@@ -215,7 +215,8 @@ def set_scaling(m):
 
 
 def initialize_system(m):
-    m.fs.AD.initialize(outlvl=idaeslog.INFO_HIGH)
+    # move to the methane-producing steady state, not a washout solution
+    m.fs.AD.initialize(outlvl=idaeslog.INFO_HIGH, find_methane_producing_state=True)
     propagate_state(m.fs.stream_adm1_translator)
     m.fs.translator_adm1_asm2d.initialize(outlvl=idaeslog.INFO_HIGH)
     propagate_state(m.fs.stream_translator_electroNP)

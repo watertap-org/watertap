@@ -40,6 +40,7 @@ from watertap.unit_models.translators.translator_adm1_asm1 import (
 
 from watertap.core.solvers import get_solver
 from idaes.core.initialization import BlockTriangularizationInitializer
+from watertap.unit_models.anaerobic_digester_initializer import ADSmartInitializer
 from idaes.core.scaling import set_scaling_factor
 from idaes.core.scaling.custom_scaler_base import (
     CustomScalerBase,
@@ -89,10 +90,10 @@ from watertap.costing.unit_models.clarifier import (
 _log = idaeslog.getLogger(__name__)
 
 
-def main(reactor_volume_equalities=True):
+def main(reactor_volume_equalities=True, ad_smart_initialization=False):
     m = build()
     set_operating_conditions(m)
-    initialize_system(m)
+    initialize_system(m, ad_smart_initialization=ad_smart_initialization)
     add_costing(m)
     m.fs.costing.initialize()
 
@@ -986,7 +987,19 @@ def scale_system(m):
         )
 
 
-def initialize_system(m):
+def initialize_system(m, ad_smart_initialization=False):
+    """
+    Initialize the flowsheet with sequential decomposition.
+
+    Args:
+        m: BSM2 model
+        ad_smart_initialization: if True, initialize the anaerobic digester with
+            ADSmartInitializer, which searches for multiple steady states of the
+            digester and keeps the stable one with the highest methane
+            production (the roots found are stored in
+            ``m.fs.RADM.steady_state_roots``). Otherwise the digester ends on
+            the steady state closest to the initial guess.
+    """
     # Initialize flowsheet
     # Apply sequential decomposition - 1 iteration should suffice
     seq = SequentialDecomposition()
@@ -1051,10 +1064,18 @@ def initialize_system(m):
     initializer = BlockTriangularizationInitializer(
         calculate_variable_options={"eps": 2e-8}, skip_final_solve=True
     )
+    ad_initializer = initializer
+    if ad_smart_initialization:
+        ad_initializer = ADSmartInitializer(
+            calculate_variable_options={"eps": 2e-8}, skip_final_solve=True
+        )
 
     def function(unit):
         try:
-            initializer.initialize(unit, output_level=_log.debug)
+            if unit is m.fs.RADM:
+                ad_initializer.initialize(unit, output_level=_log.debug)
+            else:
+                initializer.initialize(unit, output_level=_log.debug)
         except InitializationError:
             pass
 
