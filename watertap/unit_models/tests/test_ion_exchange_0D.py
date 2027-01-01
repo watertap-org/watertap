@@ -20,6 +20,7 @@ from idaes.core import (
     FlowsheetBlock,
     UnitModelCostingBlock,
 )
+from idaes.core.util.exceptions import ConfigurationError
 import idaes.core.util.scaling as iscale
 from idaes.core.util.testing import initialization_tester
 
@@ -659,3 +660,54 @@ class TestIXInert(UnitTestHarness):
                     assert pytest.approx(s, rel=1e-3) == value(mv[i])
             else:
                 assert pytest.approx(r, rel=1e-3) == value(mv)
+
+
+class TestIXValidation:
+    @pytest.mark.unit
+    @pytest.mark.parametrize("bad_la", [0.0, 1.0, 1.05])
+    def test_langmuir_bounds_and_validation(self, bad_la):
+        m = build_langmuir()
+        ix = m.fs.unit
+        assert ix.langmuir["Ca_2+"].lb == pytest.approx(1e-6)
+        assert ix.langmuir["Ca_2+"].ub == pytest.approx(1 - 1e-6)
+        ix.langmuir["Ca_2+"].fix(bad_la)
+        with pytest.raises(
+            ConfigurationError,
+            match="must be strictly between 0 and 1",
+        ):
+            ix.initialize_build()
+
+    @pytest.mark.unit
+    @pytest.mark.parametrize("bad_n", [0.8, 1.0])
+    def test_freundlich_n_bounds_and_validation(self, bad_n):
+        m = build_freundlich()
+        ix = m.fs.unit
+        assert ix.freundlich_n.lb == pytest.approx(1 + 1e-6)
+        ix.freundlich_n.fix(bad_n)
+        with pytest.raises(
+            ConfigurationError,
+            match="'freundlich_n' must be > 1",
+        ):
+            ix.initialize_build()
+
+    @pytest.mark.unit
+    def test_c_norm_below_c_trap_min_rejected(self):
+        m = build_freundlich()
+        ix = m.fs.unit
+        ix.c_norm["Cl_-"].fix(0.005)
+        with pytest.raises(
+            ConfigurationError,
+            match="must be >= 'c_trap_min'",
+        ):
+            ix.initialize_build()
+
+    @pytest.mark.unit
+    def test_non_positive_c_trap_min_rejected(self):
+        m = build_freundlich()
+        ix = m.fs.unit
+        ix.c_trap_min.set_value(0.0)
+        with pytest.raises(
+            ConfigurationError,
+            match="'c_trap_min' must be > 0",
+        ):
+            ix.initialize_build()
