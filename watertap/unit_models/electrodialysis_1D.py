@@ -466,11 +466,13 @@ class Electrodialysis1DData(InitializationMixin, UnitModelBlockData):
             wrt=self.diluate.length_domain,
             units=pyunits.watt,
         )
+        t0 = self.flowsheet().time.first()
+        x0 = self.diluate.length_domain.first()
         add_object_reference(
-            self, "dens_mass", self.diluate.properties[0, 0].dens_mass_phase["Liq"]
+            self, "dens_mass", self.diluate.properties[t0, x0].dens_mass_phase["Liq"]
         )
         add_object_reference(
-            self, "visc_d", self.diluate.properties[0, 0].visc_d_phase["Liq"]
+            self, "visc_d", self.diluate.properties[t0, x0].visc_d_phase["Liq"]
         )
 
         # Apply the discretization transformation (Pyomo DAE) to the diluate block
@@ -1019,9 +1021,7 @@ class Electrodialysis1DData(InitializationMixin, UnitModelBlockData):
                                 / Constants.faraday_constant
                             )
                             - self.cell_width
-                            * self.diluate.properties[
-                                0, self.diluate.length_domain.first()
-                            ].dens_mass_solvent
+                            * self.diluate.properties[t, x].dens_mass_solvent
                             / self.config.property_package.mw_comp[j]
                             * (
                                 self.water_permeability_membrane["cem"]
@@ -1032,7 +1032,21 @@ class Electrodialysis1DData(InitializationMixin, UnitModelBlockData):
                                 * (
                                     1
                                     + self.current_density_x[t, x]
-                                    / self.current_dens_lim_x[t, x]
+                                    / (
+                                        self.current_dens_lim_x[t, x]
+                                        * sum(
+                                            self.concentrate.properties[
+                                                t, x
+                                            ].conc_mol_phase_comp[p, k]
+                                            for k in self.cation_set
+                                        )
+                                        / sum(
+                                            self.diluate.properties[
+                                                t, x
+                                            ].conc_mol_phase_comp[p, k]
+                                            for k in self.cation_set
+                                        )
+                                    )
                                 )
                                 - self.diluate.properties[t, x].pressure_osm_phase[p]
                                 * (
@@ -1058,9 +1072,7 @@ class Electrodialysis1DData(InitializationMixin, UnitModelBlockData):
                                 / Constants.faraday_constant
                             )
                             - self.cell_width
-                            * self.diluate.properties[
-                                0, self.diluate.length_domain.first()
-                            ].dens_mass_solvent
+                            * self.diluate.properties[t, x].dens_mass_solvent
                             / self.config.property_package.mw_comp[j]
                             * (
                                 self.water_permeability_membrane["cem"]
@@ -1302,12 +1314,6 @@ class Electrodialysis1DData(InitializationMixin, UnitModelBlockData):
             doc="Calculate the total non-ohmic potential across an iem; this takes account of diffusion and Donnan Potentials",
         )
         def eq_potential_nonohm_membrane_x(self, mem, t, x):
-            if (
-                not self.config.has_Nernst_diffusion_layer
-            ) and x == self.diluate.length_domain.first():
-                self.potential_nonohm_membrane_x[mem, t, x].fix(0)
-                return Constraint.Skip
-
             return self.potential_nonohm_membrane_x[mem, t, x] == (
                 Constants.gas_constant
                 * self.diluate.properties[t, x].temperature
@@ -1395,7 +1401,9 @@ class Electrodialysis1DData(InitializationMixin, UnitModelBlockData):
                     * pyunits.amp
                     * pyunits.meter**-2
                     / sum(
-                        self.diluate.properties[t, 0].conc_mol_phase_comp["Liq", j]
+                        self.diluate.properties[
+                            t, self.diluate.length_domain.first()
+                        ].conc_mol_phase_comp["Liq", j]
                         for j in self.cation_set
                     )
                     * sum(
@@ -1463,8 +1471,7 @@ class Electrodialysis1DData(InitializationMixin, UnitModelBlockData):
                         for j in self.cation_set
                     )
                 ) ** -1 * sum(
-                    self.config.property_package.charge_comp[j]
-                    * self.diluate.properties[t, x].conc_mol_phase_comp["Liq", j]
+                    self.diluate.properties[t, x].conc_mol_phase_comp["Liq", j]
                     for j in self.cation_set
                 )
 
@@ -1483,7 +1490,21 @@ class Electrodialysis1DData(InitializationMixin, UnitModelBlockData):
                 return self.conc_mem_surf_mol_x[
                     mem, side, t, x, j
                 ] / self.concentrate.properties[t, x].conc_mol_phase_comp["Liq", j] == (
-                    1 + self.current_density_x[t, x] / self.current_dens_lim_x[t, x]
+                    1
+                    + self.current_density_x[t, x]
+                    / (
+                        self.current_dens_lim_x[t, x]
+                        * sum(
+                            self.concentrate.properties[t, x].conc_mol_phase_comp[
+                                "Liq", k
+                            ]
+                            for k in self.cation_set
+                        )
+                        / sum(
+                            self.diluate.properties[t, x].conc_mol_phase_comp["Liq", k]
+                            for k in self.cation_set
+                        )
+                    )
                 )
             else:
                 return self.conc_mem_surf_mol_x[
@@ -1722,7 +1743,7 @@ class Electrodialysis1DData(InitializationMixin, UnitModelBlockData):
                     )
                     ** -1
                     * sum(
-                        self.concentrate.properties[t, x].conc_mol_phase_comp["Liq", j]
+                        self.diluate.properties[t, x].conc_mol_phase_comp["Liq", j]
                         for j in self.cation_set
                     )
                     * self.current_dens_lim_x[t, x] ** -1
@@ -1815,7 +1836,7 @@ class Electrodialysis1DData(InitializationMixin, UnitModelBlockData):
                     )
                     ** -1
                     * sum(
-                        self.concentrate.properties[t, x].conc_mol_phase_comp["Liq", j]
+                        self.diluate.properties[t, x].conc_mol_phase_comp["Liq", j]
                         for j in self.cation_set
                     )
                     * self.current_dens_lim_x[t, x] ** -1
@@ -1899,7 +1920,9 @@ class Electrodialysis1DData(InitializationMixin, UnitModelBlockData):
             return (
                 self.N_Re
                 == self.dens_mass
-                * self.velocity_diluate[0, 0]
+                * self.velocity_diluate[
+                    self.flowsheet().time.first(), self.diluate.length_domain.first()
+                ]
                 * self.hydraulic_diameter
                 * self.visc_d**-1
             )
@@ -1960,7 +1983,7 @@ class Electrodialysis1DData(InitializationMixin, UnitModelBlockData):
                     self.pressure_drop[t]
                     == self.dens_mass
                     * self.friction_factor
-                    * self.velocity_diluate[0, 0] ** 2
+                    * self.velocity_diluate[t, self.diluate.length_domain.first()] ** 2
                     * 0.5
                     * self.hydraulic_diameter**-1
                 )
@@ -2032,44 +2055,42 @@ class Electrodialysis1DData(InitializationMixin, UnitModelBlockData):
         opt = get_solver(solver, optarg)
         # Set the intial conditions over the 1D length from the state vars
         for k in self.keys():
+            x0 = self[k].diluate.length_domain.first()
             for set in self[k].diluate.properties:
-                if ("flow_mol_phase_comp" or "flow_mass_phase_comp") not in self[
-                    k
-                ].diluate.properties[set].define_state_vars():
+                t = set[0]
+                dil_state_vars = self[k].diluate.properties[set].define_state_vars()
+                if (
+                    "flow_mol_phase_comp" not in dil_state_vars
+                    and "flow_mass_phase_comp" not in dil_state_vars
+                ):
                     raise ConfigurationError(
                         "Electrodialysis1D unit model requires "
                         "either a 'flow_mol_phase_comp' or 'flow_mass_phase_comp' "
                         "state variable basis to apply the 'propogate_initial_state' method"
                     )
-                if "temperature" in self[k].diluate.properties[set].define_state_vars():
+                if "temperature" in dil_state_vars:
                     self[k].diluate.properties[set].temperature = value(
-                        self[k].diluate.properties[(0.0, 0.0)].temperature
+                        self[k].diluate.properties[(t, x0)].temperature
                     )
-                if "pressure" in self[k].diluate.properties[set].define_state_vars():
+                if "pressure" in dil_state_vars:
                     self[k].diluate.properties[set].pressure = value(
-                        self[k].diluate.properties[(0.0, 0.0)].pressure
+                        self[k].diluate.properties[(t, x0)].pressure
                     )
-                if (
-                    "flow_mol_phase_comp"
-                    in self[k].diluate.properties[set].define_state_vars()
-                ):
+                if "flow_mol_phase_comp" in dil_state_vars:
                     for ind in self[k].diluate.properties[set].flow_mol_phase_comp:
                         self[k].diluate.properties[set].flow_mol_phase_comp[ind] = (
                             value(
                                 self[k]
-                                .diluate.properties[(0.0, 0.0)]
+                                .diluate.properties[(t, x0)]
                                 .flow_mol_phase_comp[ind]
                             )
                         )
-                if (
-                    "flow_mass_phase_comp"
-                    in self[k].diluate.properties[set].define_state_vars()
-                ):
+                if "flow_mass_phase_comp" in dil_state_vars:
                     for ind in self[k].diluate.properties[set].flow_mass_phase_comp:
                         self[k].diluate.properties[set].flow_mass_phase_comp[ind] = (
                             value(
                                 self[k]
-                                .diluate.properties[(0.0, 0.0)]
+                                .diluate.properties[(t, x0)]
                                 .flow_mass_phase_comp[ind]
                             )
                         )
@@ -2086,50 +2107,43 @@ class Electrodialysis1DData(InitializationMixin, UnitModelBlockData):
                                 )
 
             for set in self[k].concentrate.properties:
-                if ("flow_mol_phase_comp" or "flow_mass_phase_comp") not in self[
-                    k
-                ].concentrate.properties[set].define_state_vars():
+                t = set[0]
+                conc_state_vars = (
+                    self[k].concentrate.properties[set].define_state_vars()
+                )
+                if (
+                    "flow_mol_phase_comp" not in conc_state_vars
+                    and "flow_mass_phase_comp" not in conc_state_vars
+                ):
                     raise ConfigurationError(
                         "Electrodialysis1D unit model requires "
                         "either a 'flow_mol_phase_comp' or 'flow_mass_phase_comp' "
                         "state variable basis to apply the 'propogate_initial_state' method"
                     )
-                if (
-                    "temperature"
-                    in self[k].concentrate.properties[set].define_state_vars()
-                ):
+                if "temperature" in conc_state_vars:
                     self[k].concentrate.properties[set].temperature = value(
-                        self[k].concentrate.properties[(0.0, 0.0)].temperature
+                        self[k].concentrate.properties[(t, x0)].temperature
                     )
-                if (
-                    "pressure"
-                    in self[k].concentrate.properties[set].define_state_vars()
-                ):
+                if "pressure" in conc_state_vars:
                     self[k].concentrate.properties[set].pressure = value(
-                        self[k].concentrate.properties[(0.0, 0.0)].pressure
+                        self[k].concentrate.properties[(t, x0)].pressure
                     )
-                if (
-                    "flow_mol_phase_comp"
-                    in self[k].concentrate.properties[set].define_state_vars()
-                ):
+                if "flow_mol_phase_comp" in conc_state_vars:
                     for ind in self[k].concentrate.properties[set].flow_mol_phase_comp:
                         self[k].concentrate.properties[set].flow_mol_phase_comp[ind] = (
                             value(
                                 self[k]
-                                .concentrate.properties[(0.0, 0.0)]
+                                .concentrate.properties[(t, x0)]
                                 .flow_mol_phase_comp[ind]
                             )
                         )
-                if (
-                    "flow_mass_phase_comp"
-                    in self[k].concentrate.properties[set].define_state_vars()
-                ):
+                if "flow_mass_phase_comp" in conc_state_vars:
                     for ind in self[k].concentrate.properties[set].flow_mass_phase_comp:
                         self[k].concentrate.properties[set].flow_mass_phase_comp[
                             ind
                         ] = value(
                             self[k]
-                            .concentrate.properties[(0.0, 0.0)]
+                            .concentrate.properties[(t, x0)]
                             .flow_mass_phase_comp[ind]
                         )
                 if hasattr(self[k], "conc_mem_surf_mol_x"):
@@ -2282,12 +2296,15 @@ class Electrodialysis1DData(InitializationMixin, UnitModelBlockData):
             iscale.get_scaling_factor(self.hydraulic_diameter, warning=True) is None
         ):
             iscale.set_scaling_factor(self.hydraulic_diameter, 1e4)
+        t0 = self.flowsheet().time.first()
+        x0 = self.diluate.length_domain.first()
+        xf = self.diluate.length_domain.last()
         if hasattr(self, "N_Re") and (
             iscale.get_scaling_factor(self.N_Re, warning=True) is None
         ):
             sf = (
                 iscale.get_scaling_factor(self.dens_mass)
-                * iscale.get_scaling_factor(self.velocity_diluate[0, 0])
+                * iscale.get_scaling_factor(self.velocity_diluate[t0, x0])
                 * iscale.get_scaling_factor(self.hydraulic_diameter)
                 * iscale.get_scaling_factor(self.visc_d) ** -1
             )
@@ -2333,7 +2350,7 @@ class Electrodialysis1DData(InitializationMixin, UnitModelBlockData):
                 sf = (
                     iscale.get_scaling_factor(self.dens_mass)
                     * iscale.get_scaling_factor(self.friction_factor)
-                    * iscale.get_scaling_factor(self.velocity_diluate[0, 0]) ** 2
+                    * iscale.get_scaling_factor(self.velocity_diluate[t0, x0]) ** 2
                     * 2
                     * iscale.get_scaling_factor(self.hydraulic_diameter) ** -1
                 )
@@ -2441,7 +2458,7 @@ class Electrodialysis1DData(InitializationMixin, UnitModelBlockData):
                             * sum(
                                 iscale.get_scaling_factor(
                                     self.diluate.properties[
-                                        ind[0], 0
+                                        ind[0], x0
                                     ].conc_mol_phase_comp["Liq", j]
                                 )
                                 ** 2
@@ -2523,7 +2540,7 @@ class Electrodialysis1DData(InitializationMixin, UnitModelBlockData):
                         96485**-1
                         * sum(
                             iscale.get_scaling_factor(
-                                self.diluate.properties[0, 0].diffus_phase_comp[
+                                self.diluate.properties[t0, x0].diffus_phase_comp[
                                     "Liq", j
                                 ]
                             )
@@ -2541,7 +2558,7 @@ class Electrodialysis1DData(InitializationMixin, UnitModelBlockData):
                         96485**-1
                         * sum(
                             iscale.get_scaling_factor(
-                                self.diluate.properties[0, 0].diffus_phase_comp[
+                                self.diluate.properties[t0, x0].diffus_phase_comp[
                                     "Liq", j
                                 ]
                             )
@@ -2595,16 +2612,10 @@ class Electrodialysis1DData(InitializationMixin, UnitModelBlockData):
             iscale.set_scaling_factor(
                 self.specific_power_electrical,
                 3.6e6
-                * iscale.get_scaling_factor(
-                    self.diluate.power_electrical_x[
-                        0, self.diluate.length_domain.last()
-                    ]
-                )
+                * iscale.get_scaling_factor(self.diluate.power_electrical_x[t0, xf])
                 * (
                     iscale.get_scaling_factor(
-                        self.diluate.properties[
-                            0, self.diluate.length_domain.last()
-                        ].flow_vol_phase["Liq"]
+                        self.diluate.properties[t0, xf].flow_vol_phase["Liq"]
                     )
                     * iscale.get_scaling_factor(self.cell_pair_num)
                 )
